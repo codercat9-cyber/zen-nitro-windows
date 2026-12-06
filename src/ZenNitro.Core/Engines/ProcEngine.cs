@@ -102,6 +102,17 @@ public abstract class ProcEngine
     // наследуется детьми, поэтому снимаем его сразу после доставки.
     public static bool Graceful(Process p, int waitMs)
     {
+        // Linux: SIGINT — тот же «Ctrl+C»: sing-box снимает TUN, маршруты и
+        // правила nftables сам; потом SIGTERM, и только потом Kill (у вызывающего).
+        if (!OperatingSystem.IsWindows())
+        {
+            try
+            {
+                if (SysKill(p.Id, 2) == 0 && p.WaitForExit(waitMs)) return true;
+                return SysKill(p.Id, 15) == 0 && p.WaitForExit(Math.Max(500, waitMs / 2));
+            }
+            catch { return false; }
+        }
         lock (ConsoleLock)
         {
             var attached = false;
@@ -125,6 +136,7 @@ public abstract class ProcEngine
         }
     }
 
+    [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "kill", SetLastError = true)] private static extern int SysKill(int pid, int sig);
     [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern IntPtr GetConsoleWindow();
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)] private static extern bool AttachConsole(uint pid);
@@ -142,7 +154,8 @@ public abstract class ProcEngine
             try
             {
                 var path = p.MainModule?.FileName ?? "";
-                if (path.StartsWith(Paths.Cores, StringComparison.OrdinalIgnoreCase))
+                if (path.StartsWith(Paths.Cores, StringComparison.OrdinalIgnoreCase) ||
+                    path.StartsWith(Paths.LinuxLibexec, StringComparison.Ordinal))
                 {
                     if (!Graceful(p, 3000)) { p.Kill(true); p.WaitForExit(1500); }
                     n++;

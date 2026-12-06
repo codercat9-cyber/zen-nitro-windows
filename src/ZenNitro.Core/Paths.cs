@@ -15,7 +15,7 @@ public static class Paths
         var d = new DirectoryInfo(dir);
         for (var i = 0; i < 7 && d != null; i++, d = d.Parent)
             if (Directory.Exists(System.IO.Path.Combine(d.FullName, "cores"))) return d.FullName;
-        return dir.TrimEnd('\\');
+        return dir.TrimEnd('\\', '/');
     }
 
     public static void Override(string root) => Root = root;
@@ -33,11 +33,27 @@ public static class Paths
     public static string AwgFile => System.IO.Path.Combine(Data, "awg.json");
     public static string DeviceFile => System.IO.Path.Combine(Data, "device.id");
 
-    public static string SingBox => System.IO.Path.Combine(Cores, "sing-box.exe");
-    public static string Xray => System.IO.Path.Combine(Cores, "xray.exe");
-    public static string Awg => System.IO.Path.Combine(Cores, "amneziawg-go.exe");
+    // На Windows ядра — *.exe в cores\. На Linux — без расширения; ядрам, которым
+    // нужен TUN (sing-box, amneziawg-go), разовая настройка (linux/zen-nitro-setup.sh)
+    // кладёт копии с правом CAP_NET_ADMIN в /usr/local/libexec/zen-nitro — берём их.
+    private static string Exe(string name) => OperatingSystem.IsWindows() ? name + ".exe" : name;
+    public const string LinuxLibexec = "/usr/local/libexec/zen-nitro";
+    private static string Capped(string name)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            var c = System.IO.Path.Combine(LinuxLibexec, name);
+            if (File.Exists(c)) return c;
+        }
+        return System.IO.Path.Combine(Cores, Exe(name));
+    }
+    public static string SingBox => Capped("sing-box");
+    public static string Xray => System.IO.Path.Combine(Cores, Exe("xray"));
+    public static string Awg => Capped("amneziawg-go");
     public static string ZapretDir => System.IO.Path.Combine(Cores, "zapret2");
     public static string Winws2 => System.IO.Path.Combine(ZapretDir, "winws2.exe");
+    // Корневой помощник Linux (kill switch, адреса AWG, DNS) — только через sudo -n.
+    public static string LinuxHelper => System.IO.Path.Combine(LinuxLibexec, "zen-nitro-helper.sh");
 
     public static void Ensure()
     {

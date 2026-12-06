@@ -10,8 +10,17 @@ public sealed class ProcessJob : IDisposable
 {
     private IntPtr _handle;
 
+    // Linux: Job Object нет — ядра запоминаем и гасим при выходе программы
+    // (SIGINT → SIGTERM → Kill); брошенных после аварии подбирает ReapByName.
+    private readonly List<Process> _kids = new();
+
     public ProcessJob()
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => KillKids();
+            return;
+        }
         _handle = CreateJobObject(IntPtr.Zero, null);
         if (_handle == IntPtr.Zero) return;
         var info = new JOBOBJECT_BASIC_LIMIT_INFORMATION { LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE };
@@ -28,12 +37,26 @@ public sealed class ProcessJob : IDisposable
 
     public void Add(Process p)
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            lock (_kids) { _kids.RemoveAll(k => { try { return k.HasExited; } catch { return true; } }); _kids.Add(p); }
+            return;
+        }
         if (_handle != IntPtr.Zero)
             try { AssignProcessToJobObject(_handle, p.Handle); } catch { }
     }
 
+    private void KillKids()
+    {
+        List<Process> kids;
+        lock (_kids) kids = _kids.ToList();
+        foreach (var k in kids)
+            try { if (!k.HasExited && !ProcEngine.Graceful(k, 2000)) k.Kill(true); } catch { }
+    }
+
     public void Dispose()
     {
+        if (!OperatingSystem.IsWindows()) { KillKids(); return; }
         if (_handle != IntPtr.Zero) { CloseHandle(_handle); _handle = IntPtr.Zero; }
     }
 

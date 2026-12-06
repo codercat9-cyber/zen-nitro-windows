@@ -10,6 +10,8 @@
     <Company>ZEN NITRO</Company>
     <Copyright>GPL-3.0</Copyright>
     <PlatformTarget>x64</PlatformTarget>
+    <!-- Windows-таргеты собираются и на Linux (кросс-сборка). -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <SatelliteResourceLanguages>ru</SatelliteResourceLanguages>
     <InvariantGlobalization>false</InvariantGlobalization>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

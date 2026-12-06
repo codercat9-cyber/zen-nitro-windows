@@ -10,9 +10,13 @@ namespace ZenNitro.Core.Net;
 // ноды «1 мс» врёт дважды — так меряем мимо туннеля, честно.
 public static class Physical
 {
-    public static readonly string[] TunNames = { "ZenTun", "ZenTun2", "ZenTun3", "ZenTun4" };
+    // Windows: адаптеры wintun «ZenTun…»; Linux: интерфейсы «zentun0…» (имя ≤ 15
+    // знаков, строчными — как принято в ip link).
+    public static readonly string[] TunNames = OperatingSystem.IsWindows()
+        ? new[] { "ZenTun", "ZenTun2", "ZenTun3", "ZenTun4" }
+        : new[] { "zentun0", "zentun1", "zentun2", "zentun3" };
     public static string TunName { get; set; } = TunNames[0];
-    public const string AwgName = "ZenTunAWG";
+    public static readonly string AwgName = OperatingSystem.IsWindows() ? "ZenTunAWG" : "zenawg0";
 
     private const int IP_UNICAST_IF = 31;
     private const int IPV6_UNICAST_IF = 31;
@@ -27,6 +31,7 @@ public static class Physical
     private static bool IsOurs(NetworkInterface n) =>
         n.Name.StartsWith("ZenTun", StringComparison.OrdinalIgnoreCase) ||
         n.Name.StartsWith("ZenNitro", StringComparison.OrdinalIgnoreCase) ||
+        n.Name.StartsWith("zenawg", StringComparison.OrdinalIgnoreCase) ||
         n.Description.Contains("wintun", StringComparison.OrdinalIgnoreCase) ||
         n.Description.Contains("sing-tun", StringComparison.OrdinalIgnoreCase) ||
         n.Description.Contains("AmneziaWG", StringComparison.OrdinalIgnoreCase) ||
@@ -37,7 +42,40 @@ public static class Physical
         n.Description.Contains("TUN", StringComparison.OrdinalIgnoreCase) ||
         n.Description.Contains("TAP-", StringComparison.OrdinalIgnoreCase) ||
         n.Description.Contains("VPN", StringComparison.OrdinalIgnoreCase) ||
-        n.Name.Contains("VPN", StringComparison.OrdinalIgnoreCase);
+        n.Name.Contains("VPN", StringComparison.OrdinalIgnoreCase) ||
+        // Linux: описания нет (оно равно имени) — узнаём по имени интерфейса.
+        (!OperatingSystem.IsWindows() && LinuxVirtualName(n.Name));
+
+    private static readonly string[] LinuxVirtualPrefixes =
+        { "tun", "tap", "wg", "awg", "amn", "proton", "nordlynx", "ygg", "utun", "zt", "tailscale", "docker", "br-", "veth", "virbr", "vboxnet", "vmnet" };
+    private static bool LinuxVirtualName(string name) =>
+        LinuxVirtualPrefixes.Any(p => name.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+
+    // Linux: интерфейс маршрута по умолчанию из главной таблицы (/proc/net/route).
+    // sing-box с auto_route кладёт свой маршрут в отдельную таблицу, поэтому
+    // здесь остаётся физический.
+    private static int LinuxBestIf()
+    {
+        try
+        {
+            var best = File.ReadAllLines("/proc/net/route").Skip(1)
+                .Select(l => l.Split('\t', StringSplitOptions.RemoveEmptyEntries))
+                .Where(f => f.Length > 7 && f[1] == "00000000" && f[7] == "00000000" && !LinuxVirtualName(f[0]) && !f[0].StartsWith("zen"))
+                .OrderBy(f => int.TryParse(f[6], out var m) ? m : 9999).FirstOrDefault();
+            if (best == null) return -1;
+            var n = FindByName(best[0]);
+            return n == null ? -1 : Idx(n);
+        }
+        catch { return -1; }
+    }
+
+    private static bool BestIf(out int idx)
+    {
+        if (!OperatingSystem.IsWindows()) { idx = LinuxBestIf(); return idx > 0; }
+        var ok = GetBestInterface(BitConverter.ToUInt32(IPAddress.Parse("1.1.1.1").GetAddressBytes(), 0), out var b) == 0;
+        idx = (int)b;
+        return ok;
+    }
 
     private static IEnumerable<NetworkInterface> Candidates() =>
         NetworkInterface.GetAllNetworkInterfaces().Where(n =>
@@ -80,6 +118,7 @@ public static class Physical
                 a.Description.Contains("NDIS", StringComparison.OrdinalIgnoreCase) ||
                 a.Description.Contains("Android", StringComparison.OrdinalIgnoreCase) ||
                 a.Description.Contains("USB", StringComparison.OrdinalIgnoreCase) ||
+                a.Name.StartsWith("usb") || a.Name.StartsWith("enx") || a.Name.StartsWith("rndis") ||
                 a.Gateway.StartsWith("192.168.42.") || a.Gateway.StartsWith("192.168.43.") || a.Gateway.StartsWith("172.20.10."));
             if (usb != null && usb.Gateway.Length > 0) return usb.Gateway;
             return all.FirstOrDefault(a => a.Gateway.Length > 0)?.Gateway;
@@ -106,9 +145,8 @@ public static class Physical
             var real = cands.Where(n => !IsVirtual(n)).ToList();
             if (_preferred > 0 && Environment.TickCount64 < _preferredUntil && real.Any(n => Idx(n) == _preferred))
                 return _preferred;
-            if (GetBestInterface(BitConverter.ToUInt32(IPAddress.Parse("1.1.1.1").GetAddressBytes(), 0), out var best) == 0 &&
-                real.Any(n => Idx(n) == (int)best))
-                return _cached = (int)best;
+            if (BestIf(out var best) && real.Any(n => Idx(n) == best))
+                return _cached = best;
             if (_cached > 0 && real.Any(n => Idx(n) == _cached)) return _cached;
             var pick = real.OrderBy(n => n.NetworkInterfaceType == NetworkInterfaceType.Ethernet ? 0 : 1).FirstOrDefault()
                        ?? cands.FirstOrDefault();
@@ -123,9 +161,16 @@ public static class Physical
     {
         try
         {
-            if (GetBestInterface(BitConverter.ToUInt32(IPAddress.Parse("1.1.1.1").GetAddressBytes(), 0), out var best) != 0) return new();
+            if (!OperatingSystem.IsWindows())
+                // Linux: чужой VPN — поднятый виртуальный интерфейс не наш (tun0 Yggdrasil не считаем).
+                return NetworkInterface.GetAllNetworkInterfaces()
+                    .Where(n => n.OperationalStatus is OperationalStatus.Up or OperationalStatus.Unknown && IsVirtual(n) && !IsOurs(n) &&
+                                !n.Name.StartsWith("docker") && !n.Name.StartsWith("br-") && !n.Name.StartsWith("veth") && !n.Name.StartsWith("virbr") &&
+                                n.GetIPProperties().UnicastAddresses.Any(a => a.Address.AddressFamily == AddressFamily.InterNetwork))
+                    .Select(n => n.Name).ToList();
+            if (!BestIf(out var best)) return new();
             return NetworkInterface.GetAllNetworkInterfaces()
-                .Where(n => n.OperationalStatus == OperationalStatus.Up && Idx(n) == (int)best && IsVirtual(n) && !IsOurs(n))
+                .Where(n => n.OperationalStatus == OperationalStatus.Up && Idx(n) == best && IsVirtual(n) && !IsOurs(n))
                 .Select(n => n.Description).ToList();
         }
         catch { return new(); }
@@ -165,6 +210,8 @@ public static class Physical
 
     public static bool Ipv6DisabledInSystem()
     {
+        if (!OperatingSystem.IsWindows())
+            try { return File.ReadAllText("/proc/sys/net/ipv6/conf/all/disable_ipv6").Trim() == "1"; } catch { return false; }
         try
         {
             using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters");
@@ -176,6 +223,18 @@ public static class Physical
     public static void BindTo(Socket s, int idx)
     {
         if (idx <= 0) return;
+        if (!OperatingSystem.IsWindows())
+        {
+            // Linux: SO_BINDTODEVICE (SOL_SOCKET=1, 25) по имени интерфейса; без root
+            // можно с ядра 5.7.
+            try
+            {
+                var name = NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(n => Idx(n) == idx)?.Name;
+                if (name != null) s.SetRawSocketOption(1, 25, System.Text.Encoding.ASCII.GetBytes(name + "\0"));
+            }
+            catch { }
+            return;
+        }
         try
         {
             if (s.AddressFamily == AddressFamily.InterNetwork)
