@@ -11,7 +11,10 @@ public enum Remedy
     SwitchCore,         // переподнять ноду другим ядром (sing-box ↔ Xray)
     ToggleFrag,         // включить/выключить нарезку ClientHello и переподнять
     NextShieldPreset,   // сменить стратегию щита zapret2 на ходу
-    NextNode,           // уйти на ноду, которой сеть даёт лучший шанс
+    // Слот 5 был NextNode («уйти на другую ноду»). 06.12.2026 оператор: нейросеть
+    // ноды НЕ ДЁРГАЕТ — только улучшает настройки и пересобирает пакеты на лету.
+    // Номер слота сохранён: у обученной сети 8 выходов, сохранённая модель грузится.
+    ReshapePackets,     // пересобрать пакеты: броня (шум, Reality целым, keepalive вразнобой) вкл/выкл + новый поток
     WarpExit,           // пустить выход через WARP (ИИ и сайты режут дата-центр ноды)
     Reconnect           // полный переподъём
 }
@@ -26,7 +29,7 @@ public sealed record LineSample(
 // Контекст подключения: что за сеть, нода, ядро и режимы.
 public sealed record LineContext(
     string NetKind, Node? Node, AwgProfile? Awg, bool ViaXray, bool DpiOn, bool FragOn, bool Armor, bool Warp,
-    bool CanRespawnXray, bool CanSwitchCore, bool CanNextNode, bool CanWarp);
+    bool CanRespawnXray, bool CanSwitchCore, bool CanReshape, bool CanWarp);
 
 // ZEN NEURO — нейросеть на линии.
 //
@@ -52,6 +55,8 @@ public sealed class ZenNeuro
     public long Decisions { get; set; }
     public long Helped { get; set; }
     public long NodeAttempts { get; set; }
+    // 2 — с 06.12.2026: слот 5 = ReshapePackets (был NextNode); старый опыт слота 5 выброшен.
+    public int? Schema { get; set; }
 
     public sealed class Exp
     {
@@ -81,11 +86,16 @@ public sealed class ZenNeuro
             if (System.IO.File.Exists(File))
             {
                 var n = JsonSerializer.Deserialize<ZenNeuro>(System.IO.File.ReadAllText(File));
-                if (n != null && n.Policy.Valid && n.Policy.In == Features && n.NodeNet.Valid && n.NodeNet.In == NodeFeatures) return n;
+                if (n != null && n.Policy.Valid && n.Policy.In == Features && n.NodeNet.Valid && n.NodeNet.In == NodeFeatures)
+                {
+                    // Опыт «другая нода» к пересборке пакетов отношения не имеет — забываем его.
+                    if ((n.Schema ?? 0) < 2) { n.Memory.RemoveAll(e => e.A == (int)Remedy.ReshapePackets); n.Schema = 2; }
+                    return n;
+                }
             }
         }
         catch { }
-        return new ZenNeuro();
+        return new ZenNeuro { Schema = 2 };
     }
 
     private readonly object _lock = new();
@@ -219,7 +229,7 @@ public sealed class ZenNeuro
         {
             var healthy = s.ProbeOk && _stallSec == 0 && _rttHigh == 0;
             var r = healthy ? 1.0 : s.ProbeOk ? 0.2 : -0.7;
-            r -= p.a switch { Remedy.Reconnect => 0.15, Remedy.NextNode => 0.2, Remedy.SwitchCore => 0.1, _ => 0 };
+            r -= p.a switch { Remedy.Reconnect => 0.15, Remedy.ReshapePackets => 0.05, Remedy.SwitchCore => 0.1, _ => 0 };
             Learn(p.x, (int)p.a, r);
             if (healthy) Helped++;
             log($"🧠 Нейро: «{Name(p.a)}» {(healthy ? "помогло" : s.ProbeOk ? "частично" : "не помогло")} · награда {r:+0.00;-0.00} · опыт {Memory.Count}");
@@ -273,7 +283,7 @@ public sealed class ZenNeuro
         if (c.CanSwitchCore) l.Add(Remedy.SwitchCore);
         if (c.ViaXray) l.Add(Remedy.ToggleFrag);
         if (c.DpiOn) l.Add(Remedy.NextShieldPreset);
-        if (c.CanNextNode) l.Add(Remedy.NextNode);
+        if (c.CanReshape) l.Add(Remedy.ReshapePackets);
         if (c.CanWarp && !c.Warp) l.Add(Remedy.WarpExit);
         return l;
     }
@@ -288,7 +298,7 @@ public sealed class ZenNeuro
         if (c.CanSwitchCore) p[(int)Remedy.SwitchCore] = s.ProbeFails >= 2 ? 0.45 : 0.15;
         if (c.ViaXray) p[(int)Remedy.ToggleFrag] = s.Dials > 5 && s.Opens == 0 ? 0.5 : 0.1;
         if (c.DpiOn) p[(int)Remedy.NextShieldPreset] = c.Node == null || _stallSec > 0 ? 0.35 : 0.1;
-        if (c.CanNextNode) p[(int)Remedy.NextNode] = s.ProbeFails >= 3 ? 0.5 : 0.1;
+        if (c.CanReshape) p[(int)Remedy.ReshapePackets] = s.Dials > 5 && s.Opens == 0 ? 0.4 : 0.1;
         if (c.CanWarp) p[(int)Remedy.WarpExit] = 0.05;
         // Заморозка 16–20 КБ — блокировка по объёму: нарезка не спасает, нужен
         // свежий поток или другой протокол (QUIC/XHTTP с ротацией).
@@ -296,7 +306,7 @@ public sealed class ZenNeuro
         {
             p[(int)Remedy.Reconnect] = Math.Max(p[(int)Remedy.Reconnect], 0.35);
             if (c.CanSwitchCore) p[(int)Remedy.SwitchCore] = Math.Max(p[(int)Remedy.SwitchCore], 0.4);
-            if (c.CanNextNode) p[(int)Remedy.NextNode] = Math.Max(p[(int)Remedy.NextNode], 0.45);
+            if (c.CanReshape) p[(int)Remedy.ReshapePackets] = Math.Max(p[(int)Remedy.ReshapePackets], 0.45);
         }
         // Поток RST — инжект сбросов по сигнатуре приветствия: нарезка и щит.
         if (s.ResetsPerMin >= 15)
@@ -338,17 +348,8 @@ public sealed class ZenNeuro
         Save();
     }
 
-    // Порядок нод для перехода: шанс сети × свежесть пинга.
-    public IEnumerable<Node> RankNodes(string netKind, IEnumerable<Node> nodes)
-    {
-        var conf = Math.Min(1.0, NodeAttempts / 60.0);
-        return nodes.Select(n =>
-        {
-            var pingScore = n.Ping is > 0 and < 900 ? 1 - n.Ping / 900.0 : n.LastOkAt > 0 ? 0.3 : 0;
-            var score = conf * NodeChance(netKind, n) + (1 - conf) * pingScore;
-            return (n, score);
-        }).OrderByDescending(t => t.score).Select(t => t.n);
-    }
+    // RankNodes (порядок нод по нейросети) убран 06.12.2026: нейросеть ноды не
+    // выбирает. Порядок каскада — по правилам, см. Tunnel.RankByRules.
 
     public static string Name(Remedy r) => r switch
     {
@@ -357,7 +358,7 @@ public sealed class ZenNeuro
         Remedy.SwitchCore => "другое ядро",
         Remedy.ToggleFrag => "переключить нарезку приветствия",
         Remedy.NextShieldPreset => "другая стратегия щита",
-        Remedy.NextNode => "другая нода",
+        Remedy.ReshapePackets => "пересобрать пакеты",
         Remedy.WarpExit => "выход через WARP",
         Remedy.Reconnect => "полный переподъём",
         _ => r.ToString()
