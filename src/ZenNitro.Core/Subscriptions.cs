@@ -16,7 +16,7 @@ namespace ZenNitro.Core;
 // не ноды, а надпись на полке.
 public static class Subscriptions
 {
-    public static string Version = "3.9.5";
+    public static string Version = "3.9.7";
 
     private static readonly string[] UnionAgents = { "ZenNitro/{v}", "Hiddify/2.5.7", "v2rayNG/1.9.16", "Happ/4.3.0" };
     private static readonly string[] Agents =
