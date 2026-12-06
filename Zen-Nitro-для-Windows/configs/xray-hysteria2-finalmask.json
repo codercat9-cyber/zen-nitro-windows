@@ -1,0 +1,74 @@
+{
+  "log": {"loglevel": "info"},
+  "outbounds": [
+    {
+      "settings": {
+        "address": "203.0.113.27",
+        "port": 443,
+        "version": 2
+      },
+      "protocol": "hysteria",
+      "streamSettings": {
+        "security": "tls",
+        "tlsSettings": {
+          "alpn": ["h3"],
+          "serverName": "hy.example.com"
+        },
+        "hysteriaSettings": {
+          "auth": "secret",
+          "version": 2
+        },
+        "finalmask": {"udp": [
+          {
+            "settings": {"password": "obfspw"},
+            "type": "salamander"
+          },
+          {
+            "settings": {
+              "noise": [
+                {
+                  "rand": "40-120",
+                  "delay": "5-15"
+                },
+                {
+                  "rand": "40-120",
+                  "delay": "5-15"
+                },
+                {
+                  "rand": "40-120",
+                  "delay": "5-15"
+                }
+              ],
+              "reset": "30-60"
+            },
+            "type": "noise"
+          },
+          {
+            "settings": {
+              "mode": "intervalRemote",
+              "remotePorts": "20000-30000,443",
+              "interval": "30-60"
+            },
+            "type": "udphop"
+          }
+        ]},
+        "network": "hysteria"
+      },
+      "tag": "proxy"
+    },
+    {
+      "protocol": "freedom",
+      "tag": "direct"
+    }
+  ],
+  "inbounds": [{
+    "settings": {
+      "udp": true,
+      "auth": "noauth"
+    },
+    "protocol": "socks",
+    "port": 10809,
+    "tag": "socks-in",
+    "listen": "127.0.0.1"
+  }]
+}

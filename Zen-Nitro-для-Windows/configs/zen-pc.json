@@ -1,0 +1,56 @@
+{
+  "route": {
+    "final": "zen",
+    "rules": [
+      {"action": "sniff"},
+      {
+        "protocol": "dns",
+        "action": "hijack-dns"
+      },
+      {
+        "outbound": "direct",
+        "ip_cidr": ["192.168.42.129/32"]
+      },
+      {
+        "ip_is_private": true,
+        "outbound": "direct"
+      }
+    ],
+    "auto_detect_interface": true,
+    "default_domain_resolver": "remote"
+  },
+  "log": {"level": "warn"},
+  "outbounds": [
+    {
+      "server": "192.168.42.129",
+      "password": "pw12345678",
+      "server_port": 2080,
+      "tag": "zen",
+      "type": "socks",
+      "version": "5",
+      "username": "zen"
+    },
+    {
+      "tag": "direct",
+      "type": "direct"
+    }
+  ],
+  "dns": {
+    "servers": [{
+      "server": "1.1.1.1",
+      "detour": "zen",
+      "tag": "remote",
+      "type": "tcp"
+    }],
+    "final": "remote",
+    "strategy": "ipv4_only"
+  },
+  "inbounds": [{
+    "strict_route": true,
+    "stack": "mixed",
+    "address": ["172.31.66.1/30"],
+    "auto_route": true,
+    "tag": "tun-in",
+    "type": "tun"
+  }]
+}

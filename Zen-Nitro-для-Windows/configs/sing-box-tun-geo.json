@@ -1,0 +1,182 @@
+{
+  "route": {
+    "final": "proxy",
+    "rules": [
+      {"action": "sniff"},
+      {
+        "protocol": "dns",
+        "action": "hijack-dns"
+      },
+      {
+        "ip_is_private": true,
+        "outbound": "direct"
+      },
+      {
+        "domain_suffix": [
+          ".ru",
+          ".рф",
+          ".su",
+          ".by",
+          "yandex.net",
+          "yandex.ru",
+          "vk.com",
+          "vk.ru",
+          "mail.ru",
+          "ok.ru",
+          "gosuslugi.ru",
+          "sberbank.ru",
+          "tinkoff.ru",
+          "avito.ru",
+          "wildberries.ru",
+          "ozon.ru",
+          "2gis.com",
+          "rutube.ru"
+        ],
+        "outbound": "direct"
+      },
+      {
+        "port": 443,
+        "action": "reject",
+        "network": "udp"
+      }
+    ],
+    "auto_detect_interface": true,
+    "default_domain_resolver": {
+      "server": "boot-dns",
+      "strategy": "prefer_ipv4"
+    }
+  },
+  "log": {
+    "level": "info",
+    "timestamp": true
+  },
+  "outbounds": [
+    {
+      "server": "203.0.113.10",
+      "domain_resolver": {
+        "server": "boot-dns",
+        "strategy": "prefer_ipv4"
+      },
+      "tcp_keep_alive_interval": "13s",
+      "server_port": 443,
+      "tls": {
+        "utls": {
+          "fingerprint": "chrome",
+          "enabled": true
+        },
+        "server_name": "www.microsoft.com",
+        "reality": {
+          "public_key": "jNXHt1yRo0vDuchQlIP6Z0ZvjT3KtzVI-T4E7RoLJS0",
+          "short_id": "ab12",
+          "enabled": true
+        },
+        "enabled": true
+      },
+      "tag": "proxy",
+      "tcp_keep_alive": "35s",
+      "type": "vless",
+      "uuid": "3f1c2a4e-8b7d-4c21-9e55-0a6b7c8d9e10",
+      "flow": "xtls-rprx-vision"
+    },
+    {
+      "tag": "direct",
+      "type": "direct"
+    }
+  ],
+  "dns": {
+    "servers": [
+      {
+        "server": "1.1.1.1",
+        "detour": "proxy",
+        "tag": "remote-dns",
+        "type": "https"
+      },
+      {
+        "server": "9.9.9.9",
+        "tag": "boot-dns",
+        "type": "https"
+      },
+      {
+        "server": "77.88.8.8",
+        "tag": "ru-dns",
+        "type": "https"
+      },
+      {
+        "inet6_range": "fc00::/18",
+        "inet4_range": "198.18.0.0/15",
+        "tag": "fakeip",
+        "type": "fakeip"
+      },
+      {
+        "tag": "sys-dns",
+        "type": "local"
+      }
+    ],
+    "final": "remote-dns",
+    "rules": [
+      {
+        "server": "ru-dns",
+        "domain_suffix": [
+          ".ru",
+          ".рф",
+          ".su",
+          ".by",
+          "yandex.net",
+          "yandex.ru",
+          "vk.com",
+          "vk.ru",
+          "mail.ru",
+          "ok.ru",
+          "gosuslugi.ru",
+          "sberbank.ru",
+          "tinkoff.ru",
+          "avito.ru",
+          "wildberries.ru",
+          "ozon.ru",
+          "2gis.com",
+          "rutube.ru"
+        ]
+      },
+      {
+        "server": "sys-dns",
+        "domain_suffix": [
+          ".local",
+          ".lan",
+          ".home.arpa",
+          ".internal",
+          ".localdomain"
+        ]
+      }
+    ],
+    "strategy": "prefer_ipv4"
+  },
+  "experimental": {
+    "cache_file": {
+      "path": "fakeip.db",
+      "store_fakeip": true,
+      "enabled": true
+    },
+    "clash_api": {"external_controller": "127.0.0.1:9095"}
+  },
+  "inbounds": [
+    {
+      "strict_route": true,
+      "stack": "system",
+      "address": [
+        "172.19.0.1/30",
+        "fdfe:dcba:9876::1/126"
+      ],
+      "auto_route": true,
+      "tag": "tun-in",
+      "type": "tun",
+      "exclude_package": ["com.zen.trap"],
+      "mtu": 1420
+    },
+    {
+      "listen_port": 2081,
+      "tag": "probe-in",
+      "type": "mixed",
+      "listen": "127.0.0.1"
+    }
+  ]
+}

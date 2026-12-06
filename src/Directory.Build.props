@@ -1,0 +1,18 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <Version>3.8.2</Version>
+    <FileVersion>3.8.2.41</FileVersion>
+    <Product>ZEN NITRO</Product>
+    <Company>ZEN NITRO</Company>
+    <Copyright>GPL-3.0</Copyright>
+    <PlatformTarget>x64</PlatformTarget>
+    <SatelliteResourceLanguages>ru</SatelliteResourceLanguages>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+  </PropertyGroup>
+</Project>
