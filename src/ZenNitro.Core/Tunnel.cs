@@ -60,6 +60,8 @@ public sealed class Tunnel
 
     private bool? _forceXray;
     private bool? _fragOverride;
+    // Пересборка пакетов нейросетью (Remedy.ReshapePackets): броня вкл/выкл на этот сеанс.
+    private bool? _armorOverride;
     private bool _warpOverride;
     private JsonObject? _lastXrayCfg;
     private int _zIf;
@@ -181,7 +183,13 @@ public sealed class Tunnel
     }
 
     public Node? BestByPing() =>
-        Neuro.RankNodes(Physical.Kind(), Visible.Where(n => !n.Gone && n.Supported() && (n.Ping is > 0 and < 900 || n.LastOkAt > 0))).FirstOrDefault();
+        RankByRules(Visible.Where(n => !n.Gone && n.Supported() && (n.Ping is > 0 and < 900 || n.LastOkAt > 0))).FirstOrDefault();
+
+    // ПОРЯДОК НОД — ПО ПРАВИЛАМ, БЕЗ НЕЙРОСЕТИ (06.12.2026). Оператор: «убрать у
+    // нейронки возможность дёргать ноды». Нода, что недавно вставала, — первой,
+    // дальше по пингу. Каскад включает сам человек (AutoSwitchNode).
+    private static IEnumerable<Node> RankByRules(IEnumerable<Node> nodes) =>
+        nodes.OrderByDescending(n => n.LastOkAt).ThenBy(n => n.Ping is > 0 and < 900 ? n.Ping : 9999);
 
     public string AddFromText(string text)
     {
@@ -210,7 +218,7 @@ public sealed class Tunnel
     public async Task ConnectAsync()
     {
         _userStop = false;
-        _forceXray = null; _fragOverride = null; _warpOverride = false;
+        _forceXray = null; _fragOverride = null; _armorOverride = null; _warpOverride = false;
         var cts = new CancellationTokenSource();
         _cts = cts;
         await _op.WaitAsync();
@@ -234,7 +242,7 @@ public sealed class Tunnel
         CancelFailClosedTimer();
         SetStage("Отключаю…");
         await Task.Run(() => StopAll(releaseKs: true));
-        _forceXray = null; _fragOverride = null; _warpOverride = false;
+        _forceXray = null; _fragOverride = null; _armorOverride = null; _warpOverride = false;
         SetState(TunnelState.Off);
         SetStage("");
         Journal.Event("⏹ Отключено");
@@ -537,7 +545,7 @@ public sealed class Tunnel
         if (first == null) { Journal.Error("Нод нет — добавьте подписку или ссылку"); return false; }
         var candidates = new List<Node> { first };
         if (S.AutoSwitchNode)
-            candidates.AddRange(Neuro.RankNodes(Physical.Kind(),
+            candidates.AddRange(RankByRules(
                 Visible.Where(n => n != first && !n.Gone && n.Supported() && (n.Ping is > 0 and < 900 || n.LastOkAt > 0))).Take(3));
 
         var net = Physical.Kind();
@@ -585,7 +593,7 @@ public sealed class Tunnel
             SetStage("Поднимаю Xray…");
             var xo = new XrayConfig.XOptions
             {
-                Armor = S.Armor, AntiMl = S.AntiMl, Reroll = S.Reroll,
+                Armor = _armorOverride ?? S.Armor, AntiMl = S.AntiMl, Reroll = S.Reroll,
                 Fingerprint = Fp, AllowHeavy = S.TlsFpChoice is "chrome" or "firefox",
                 MuxOn = S.MuxOn, FragOn = _fragOverride ?? S.FragOn, FrontDomain = S.WlMode && n.Frontable() ? S.WlDomain : "",
                 Bait = AwgBait.FromProfiles(Awg)
@@ -611,7 +619,7 @@ public sealed class Tunnel
         Box.Clash.Claim();
         var bo = new BoxOptions
         {
-            Node = n, Geo = S.Geo, AdBlock = S.AdBlock, Ipv6 = S.Ipv6, Armor = S.Armor,
+            Node = n, Geo = S.Geo, AdBlock = S.AdBlock, Ipv6 = S.Ipv6, Armor = _armorOverride ?? S.Armor,
             AntiMl = S.AntiMl, FakeIp = S.FakeIp, StartBlocked = true,
             ViaXray = viaXray, XrayPort = Xray.Port, XrayUser = Xray.User, XrayPass = Xray.Pass,
             ProxyMode = proxyMode, LocalProxy = S.TunnelMode == "tun+proxy",
@@ -1004,11 +1012,10 @@ public sealed class Tunnel
     private LineContext Context()
     {
         var n = Active;
-        var others = n != null && Visible.Any(x => x.Key != n.Key && !x.Gone && x.Supported() && (x.Ping is > 0 and < 900 || x.LastOkAt > 0));
-        return new LineContext(Physical.Kind(), n, ActiveAwg, ActiveViaXray, S.DpiOn, _fragOverride ?? S.FragOn, S.Armor, WarpOn,
+        return new LineContext(Physical.Kind(), n, ActiveAwg, ActiveViaXray, S.DpiOn, _fragOverride ?? S.FragOn, _armorOverride ?? S.Armor, WarpOn,
             CanRespawnXray: ActiveViaXray && _lastXrayCfg != null,
             CanSwitchCore: n != null && CoreSelector.BothPossible(n) && !CoreSelector.XrayHandles(n),
-            CanNextNode: others,
+            CanReshape: n != null && !n.Wl,
             CanWarp: S.Engine == 0 && n != null);
     }
 
@@ -1039,13 +1046,15 @@ public sealed class Tunnel
                     var zok = await Task.Run(() => Zapret.Start(S.DpiStrat, _zIf, _zExclude, l => Journal.Core(l)));
                     Journal.Log($"🧠 Щит: стратегия «{ZapretEngine.Presets[S.DpiStrat].Name}» {(zok ? "поднята" : "не поднялась")}");
                     break;
-                case Remedy.NextNode:
-                    var next = Neuro.RankNodes(Physical.Kind(),
-                        Visible.Where(x => x.Key != Active?.Key && !x.Gone && x.Supported() && (x.Ping is > 0 and < 900 || x.LastOkAt > 0))).FirstOrDefault();
-                    if (next == null) { await ReconnectAsync("нейро: переподъём (других нод нет)"); break; }
-                    Journal.Log($"🧠 Перехожу на «{next.Name}»");
-                    S.SelKey = next.Key; S.Save(); Notify();
-                    await ReconnectAsync("нейро: другая нода");
+                case Remedy.ReshapePackets:
+                    // ПЕРЕСБОРКА ПАКЕТОВ НА ЛЕТУ (06.12.2026) — вместо «другой ноды».
+                    // Та же нода, другая форма трафика: броня (шум перед
+                    // рукопожатием Hysteria, Reality целым приветствием, keepalive
+                    // вразнобой) вкл/выкл, конфиг собирается заново, ядро
+                    // перезапускается — заодно новый поток (новый исходный порт).
+                    _armorOverride = !(_armorOverride ?? S.Armor);
+                    Journal.Log($"🧠 Пересобираю пакеты: броня {(_armorOverride == true ? "вкл" : "выкл")} — нода та же «{Active?.Name}»");
+                    await ReconnectAsync($"нейро: пересборка пакетов (броня {(_armorOverride == true ? "вкл" : "выкл")})");
                     break;
                 case Remedy.WarpExit:
                     if (await EnsureWarpAsync()) { _warpOverride = true; await ReconnectAsync("нейро: выход через WARP"); }

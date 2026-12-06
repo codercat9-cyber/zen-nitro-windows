@@ -251,7 +251,7 @@ Console.WriteLine("\n[6] ZEN NEURO — учится ли сеть сама");
 {
     var neuro = new ZenNeuro();
     var ctx = new LineContext("Wi-Fi", nodes["vless-xhttp"], null, ViaXray: true, DpiOn: true, FragOn: true, Armor: true, Warp: false,
-        CanRespawnXray: true, CanSwitchCore: false, CanNextNode: true, CanWarp: true);
+        CanRespawnXray: true, CanSwitchCore: false, CanReshape: true, CanWarp: true);
     var rnd = new Random(7);
     LineSample Sick(int kind) => kind switch
     {
@@ -259,7 +259,7 @@ Console.WriteLine("\n[6] ZEN NEURO — учится ли сеть сама");
         1 => new(rnd.Next(100, 300), true, 0, 20_000, 3000, 8, 60, 2, 5, ResetsPerMin: rnd.Next(20, 40)),
         _ => new(-1, false, rnd.Next(1, 4), 0, 0, 3, 40, 0, 5)
     };
-    var cure = new[] { Remedy.NextNode, Remedy.ToggleFrag, Remedy.RespawnXray };
+    var cure = new[] { Remedy.ReshapePackets, Remedy.ToggleFrag, Remedy.RespawnXray };
     var all = Enum.GetValues<Remedy>();
     for (var i = 0; i < 1500; i++)
     {
@@ -278,7 +278,7 @@ Console.WriteLine("\n[6] ZEN NEURO — учится ли сеть сама");
     for (var i = 0; i < 300; i++) { neuro.NodeOutcome("Wi-Fi", good, true); neuro.NodeOutcome("Wi-Fi", bad, false); }
     Ok(neuro.NodeChance("Wi-Fi", good) > 0.9 && neuro.NodeChance("Wi-Fi", bad) < 0.1,
         $"сеть нод: шанс hy2 {neuro.NodeChance("Wi-Fi", good):P0}, ws-tls {neuro.NodeChance("Wi-Fi", bad):P0}");
-    Ok(neuro.RankNodes("Wi-Fi", new[] { bad, good }).First() == good, "ранжирование нод ставит выученную вперёд");
+    // Ранжирование нод нейросетью убрано 06.12.2026: ноды она не выбирает.
 }
 
 // ---------------------------------------------------------------- 7. 3.9.5 модули

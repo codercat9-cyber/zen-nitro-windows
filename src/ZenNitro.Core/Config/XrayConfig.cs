@@ -290,8 +290,16 @@ public static class XrayConfig
             masks.Add(new JsonObject { ["type"] = "salamander", ["settings"] = new JsonObject { ["password"] = n.ObfsPw } });
         if (o.Armor && !n.Wl) masks.Add(AwgBait.NoiseMask(o.Bait));
         var hop = n.HopPorts.Split(',').Select(r => r.Trim().Replace(':', '-')).Where(t => System.Text.RegularExpressions.Regex.IsMatch(t, @"^\d+(-\d+)?$")).ToList();
-        if (hop.Count > 0)
-            masks.Add(new JsonObject { ["type"] = "udphop", ["settings"] = new JsonObject { ["mode"] = "intervalRemote", ["interval"] = "30-60", ["remotePorts"] = string.Join(",", hop) } });
+        // КОЛЬЧУГА ПРОТИВ РЕЗКИ UDP (Android 3.9.7): intervalLocal — новый сокет
+        // (новый исходный порт, новая четвёрка для ТСПУ) на каждом прыжке, всегда;
+        // intervalRemote — ещё и порт сервера, если провайдер дал диапазон.
+        var hopSet = new JsonObject
+        {
+            ["mode"] = hop.Count > 0 ? "intervalLocal,intervalRemote" : "intervalLocal",
+            ["interval"] = "10-25"
+        };
+        if (hop.Count > 0) hopSet["remotePorts"] = string.Join(",", hop);
+        masks.Add(new JsonObject { ["type"] = "udphop", ["settings"] = hopSet });
         var stream = new JsonObject
         {
             ["network"] = "hysteria",

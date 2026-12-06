@@ -490,26 +490,28 @@ public static class SingBoxConfig
                 if (n.Alpn.Length > 0) tls["alpn"] = AlpnArr(n.Alpn);
                 outb["tls"] = tls;
                 if (n.Obfs.Length > 0) outb["obfs"] = new JsonObject { ["type"] = n.Obfs, ["password"] = n.ObfsPw };
-                if (n.HopPorts.Length > 0)
+                // КОЛЬЧУГА ПРОТИВ РЕЗКИ UDP (Android 3.9.7, 06.12.2026): поток
+                // меняется ВСЕГДА, даже у ноды с одним портом. ТСПУ держит блок на
+                // четвёрке «IP:порт → IP:порт» 420 с (FOCI 2026), а sing-box на
+                // каждом прыжке открывает новый сокет — новый исходный порт, новая
+                // четвёрка. Одиночный порт идёт как «p:p». Проверено на стенде:
+                // сервер sing-box 1.14.6 и hysteria 2.10, прыжок 5 с — загрузка цела.
+                var ranges = new List<string>();
+                foreach (var r in n.HopPorts.Split(','))
                 {
-                    var ranges = new List<string>();
-                    foreach (var r in n.HopPorts.Split(','))
+                    var t = r.Trim();
+                    if (t.Contains('-'))
                     {
-                        var t = r.Trim();
-                        if (t.Contains('-'))
-                        {
-                            var ab = t.Split('-');
-                            if (int.TryParse(ab[0].Trim(), out var a) && int.TryParse(ab[1].Trim(), out var b)) ranges.Add($"{a}:{b}");
-                        }
-                        else if (int.TryParse(t, out var single)) ranges.Add($"{single}:{single}");
+                        var ab = t.Split('-');
+                        if (int.TryParse(ab[0].Trim(), out var a) && int.TryParse(ab[1].Trim(), out var b)) ranges.Add($"{a}:{b}");
                     }
-                    if (ranges.Count > 0)
-                    {
-                        outb.Remove("server_port");
-                        outb["server_ports"] = J.Arr(ranges);
-                        outb["hop_interval"] = "30s";
-                    }
+                    else if (int.TryParse(t, out var single)) ranges.Add($"{single}:{single}");
                 }
+                if (ranges.Count == 0) ranges.Add($"{n.Port}:{n.Port}");
+                outb.Remove("server_port");
+                outb["server_ports"] = J.Arr(ranges);
+                outb["hop_interval"] = "10s";
+                outb["hop_interval_max"] = "25s";
                 if (o.HyDown > 0 && o.HyUp > 0) { outb["down_mbps"] = o.HyDown; outb["up_mbps"] = o.HyUp; }
                 break;
             }
