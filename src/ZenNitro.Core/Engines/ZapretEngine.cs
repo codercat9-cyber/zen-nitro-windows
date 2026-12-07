@@ -1,3 +1,5 @@
+using ZenNitro.Core.Net;
+
 namespace ZenNitro.Core.Engines;
 
 // DPI-щит на Windows — zapret2 (winws2 + Lua поверх WinDivert), а не ByeDPI:
@@ -121,9 +123,60 @@ public sealed class ZapretEngine : ProcEngine
         return a;
     }
 
+    // Linux: щит поднимает корневой помощник (nfqws2 + NFQUEUE), здесь только флаг.
+    private bool _linuxOn;
+    public new bool Running => OperatingSystem.IsWindows() ? base.Running : _linuxOn;
+
+    private static bool SystemShieldActive()
+    {
+        try
+        {
+            using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("systemctl", "is-active --quiet zen-nfqws.service") { UseShellExecute = false })!;
+            p.WaitForExit(3000);
+            return p.ExitCode == 0;
+        }
+        catch { return false; }
+    }
+
+    private bool StartLinux(int preset, int ifIdx, string excludeIp, Action<string> onLog)
+    {
+        // Свой системный щит владельца (служба zen-nfqws, NFQUEUE 200) уже
+        // режет пакеты — второй слой поверх только испортит десинхронизацию.
+        if (SystemShieldActive())
+        {
+            onLog("🛡 Щит: работает системная служба zen-nfqws — свой не поднимаю, чтобы не резать дважды");
+            _linuxOn = false;
+            return true;
+        }
+        var nic = System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+            .FirstOrDefault(n => n.GetIPProperties().GetIPv4Properties()?.Index == ifIdx);
+        var name = nic?.Name ?? Physical.Nic()?.Name ?? "";
+        if (name.Length == 0) { LastError = "не нашёл физический интерфейс для щита"; return false; }
+        var p = Math.Clamp(preset, 0, Presets.Count - 1);
+        var (ok, output) = excludeIp.Length > 0 && !excludeIp.Contains(':')
+            ? LinuxRoot.Run("shield-on", p.ToString(), name, excludeIp)
+            : LinuxRoot.Run("shield-on", p.ToString(), name);
+        if (!ok) { LastError = output; return false; }
+        _linuxOn = true;
+        onLog($"🛡 Щит zapret2: {Presets[p].Name} · интерфейс {name}" + (excludeIp.Length > 0 ? $" · нода {excludeIp} мимо щита" : ""));
+        return true;
+    }
+
+    public new void Stop()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            if (_linuxOn) LinuxRoot.Run("shield-off");
+            _linuxOn = false;
+            return;
+        }
+        base.Stop();
+    }
+
     public bool Start(int preset, int ifIdx, string excludeIp, Action<string> onLog)
     {
         Stop();
+        if (!OperatingSystem.IsWindows()) return StartLinux(preset, ifIdx, excludeIp, onLog);
         var reaped = ReapByName("winws2.exe");
         if (reaped > 0) onLog($"♻️ Погасил брошенный winws2 ({reaped})");
         if (!File.Exists(Paths.Winws2)) { LastError = "нет cores\\zapret2\\winws2.exe"; return false; }
@@ -151,13 +204,16 @@ public sealed class ZapretEngine : ProcEngine
     {
         try
         {
-            var psi = new System.Diagnostics.ProcessStartInfo(Paths.Winws2)
+            // Linux: nfqws2 из cores/zapret2 — те же пресеты без ключей WinDivert (--wf-*).
+            var linux = !OperatingSystem.IsWindows();
+            var psi = new System.Diagnostics.ProcessStartInfo(linux ? System.IO.Path.Combine(Paths.ZapretDir, "nfqws2") : Paths.Winws2)
             {
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
                 WorkingDirectory = Paths.ZapretDir
             };
             psi.ArgumentList.Add("--dry-run");
-            foreach (var x in Args(preset, 0, "")) psi.ArgumentList.Add(x);
+            foreach (var x in Args(preset, 0, ""))
+                if (!linux || !x.StartsWith("--wf-")) psi.ArgumentList.Add(x);
             using var p = System.Diagnostics.Process.Start(psi)!;
             var o = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
             p.WaitForExit(10000);

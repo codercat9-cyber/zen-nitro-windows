@@ -36,6 +36,16 @@ public sealed class KillSwitch : IDisposable
     public bool Engage(IEnumerable<string> allowExes)
     {
         if (Engaged) return true;
+        if (!OperatingSystem.IsWindows())
+        {
+            // Linux: таблица nftables через корневой помощник. Ядра Zen пускаются
+            // по метке (sing-box route.default_mark, fwmark AWG), сам клиент — по
+            // своей cgroup (ярлык запускает его в scope «zen-nitro»).
+            var (ok, output) = LinuxRoot.Run("ks-on", Environment.ProcessId.ToString());
+            Engaged = ok;
+            LastError = ok ? "" : output;
+            return ok;
+        }
         var session = new FWPM_SESSION0 { flags = FWPM_SESSION_FLAG_DYNAMIC };
         var name = Marshal.StringToHGlobalUni("ZEN NITRO kill switch");
         session.displayData.name = name;
@@ -99,6 +109,12 @@ public sealed class KillSwitch : IDisposable
 
     public void Release()
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            if (Engaged) LinuxRoot.Run("ks-off");
+            Engaged = false;
+            return;
+        }
         if (_engine != IntPtr.Zero) { FwpmEngineClose0(_engine); _engine = IntPtr.Zero; }
         Engaged = false;
     }
