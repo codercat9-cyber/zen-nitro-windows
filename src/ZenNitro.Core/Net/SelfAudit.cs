@@ -185,7 +185,7 @@ public static class SelfAudit
             if (tun != null)
             {
                 var strict = tun["strict_route"]?.GetValue<bool>() == true;
-                Line(strict, "TUN strict_route (защита от SMHNR / утечки DNS в Windows) — " + (strict ? "включён" : "ВЫКЛЮЧЕН"));
+                Line(strict, "TUN strict_route (защита от утечки DNS мимо туннеля) — " + (strict ? "включён" : "ВЫКЛЮЧЕН"));
             }
         }
 

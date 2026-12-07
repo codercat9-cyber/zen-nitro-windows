@@ -101,7 +101,12 @@ public sealed class Settings
     public bool Autostart { get; set; }
     public bool StartMinimized { get; set; }
     public bool CloseToTray { get; set; } = true;
-    public string UpdUrl { get; set; } = "https://api.github.com/repos/codercat9-cyber/zen-nitro/releases/latest";
+    // Релизы своей системы: Windows — zen-nitro-windows, Linux — zen-nitro-linux
+    // (раньше по ошибке смотрели в релизы Android-репозитория zen-nitro).
+    public const string OldUpdUrl = "https://api.github.com/repos/codercat9-cyber/zen-nitro/releases/latest";
+    public static string DefaultUpdUrl => "https://api.github.com/repos/codercat9-cyber/zen-nitro-" +
+        (OperatingSystem.IsWindows() ? "windows" : "linux") + "/releases/latest";
+    public string UpdUrl { get; set; } = DefaultUpdUrl;
 
     // Подписки и свои ссылки
     public List<Subscription> Subs { get; set; } = new();
@@ -132,7 +137,11 @@ public sealed class Settings
         try
         {
             if (File.Exists(Paths.SettingsFile))
-                return JsonSerializer.Deserialize<Settings>(File.ReadAllText(Paths.SettingsFile), Opt) ?? new Settings();
+            {
+                var s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(Paths.SettingsFile), Opt) ?? new Settings();
+                if (s.UpdUrl == OldUpdUrl || s.UpdUrl.Length == 0) s.UpdUrl = DefaultUpdUrl;
+                return s;
+            }
         }
         catch (Exception e) { Journal.Warn($"Настройки не прочитались ({e.Message}) — беру умолчания"); }
         return new Settings();

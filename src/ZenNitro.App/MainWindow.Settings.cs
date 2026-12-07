@@ -78,7 +78,7 @@ public partial class MainWindow
         var sp = new StackPanel();
         sp.Children.Add(Ui.Choice("", new[] { ("0", "sing-box + Xray"), ("1", "Amnezia (AWG)"), ("2", "Через телефон") }, S.Engine.ToString(), v => { S.Engine = int.Parse(v); Save(true, "смена ядра"); BuildSettings(); }));
         sp.Children.Add(Ui.Hint(S.Engine == 0
-            ? "sing-box 1.14: VLESS Reality/Vision/gRPC/WS, Hysteria2, TUIC, Trojan, Shadowsocks, VMess.\nXray 26.10: XHTTP, mKCP, VLESS Encryption, Finalmask, группы провайдера с балансировщиком."
+            ? "sing-box 1.14: VLESS Reality/Vision/gRPC/WS, Hysteria2, TUIC, Trojan, Shadowsocks, VMess.\nXray 26.11: XHTTP, mKCP, VLESS Encryption, Finalmask, группы провайдера с балансировщиком."
             : S.Engine == 1
             ? "amneziawg-go v3.1: WireGuard, AWG 1.0 / 1.5 / 2.0 / 3. Адаптер wintun, маршруты и DNS — сами."
             : "Туннель через телефон по USB-модему или Wi-Fi: ПК поднимает свой TUN и гонит весь трафик и DNS в прокси Zen Nitro на телефоне (Раздача на компьютер, порт 2080 с паролем)."));
@@ -663,7 +663,7 @@ public partial class MainWindow
         Ui.CopyRow("sing-box", T.Box.Version()),
         Ui.CopyRow("Xray", T.Xray.Version()),
         Ui.CopyRow("AWG", AwgEngine.Build),
-        Ui.CopyRow("zapret2", "v1.0.7"),
+        Ui.CopyRow("zapret2", "v1.0.8"),
         Ui.Hint("Ядра лежат в папке cores рядом с программой; версии и контрольные суммы — в cores\\VERSIONS.txt."),
         Ui.Row(Ui.Btn("ОТКРЫТЬ ПАПКУ ЯДЕР", () => App.OpenPath(Paths.Cores), ghost: true),
                Ui.Btn("ОТКРЫТЬ ПАПКУ ДАННЫХ", () => App.OpenPath(Paths.Data), ghost: true)));

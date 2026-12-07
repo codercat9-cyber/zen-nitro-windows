@@ -89,7 +89,7 @@ public sealed class Tunnel
         Subscriptions.TunnelProven = () => State == TunnelState.Connected && ChannelProven;
         SystemProxy.HealStale(Settings.ProxyPort);
         var healed = SystemProxy.HealAnyDead(KeepEnvPort);
-        Journal.Event($"🚀 ZEN NITRO {Subscriptions.Version} для Windows · ядра: sing-box {Box.Version()}, Xray {Xray.Version()}, AWG {AwgEngine.Build}, zapret2 · {Physical.Describe()}");
+        Journal.Event($"🚀 ZEN NITRO {Subscriptions.Version} для {Subscriptions.Os} · ядра: sing-box {Box.Version()}, Xray {Xray.Version()}, AWG {AwgEngine.Build}, zapret2 · {Physical.Describe()}");
         if (healed != null) Journal.Event($"🩹 Автолечение сети: снят мёртвый {healed}");
         if (!_tunIpv6) Journal.Event("ℹ IPv6 в системе выключен — TUN поднимается без IPv6-адреса");
         Journal.Event($"🧠 ZEN NEURO: {(S.NeuroOn ? "на линии" : "выключена")} · {Neuro.Stats()}");
@@ -476,7 +476,7 @@ public sealed class Tunnel
         if (!sok || ct.IsCancellationRequested) { b.End(false, ct.IsCancellationRequested ? "отменено" : Box.LastError); await StopEnginesAsync(); return false; }
 
         _compat3067Active = compat;
-        if (sysProxy) { SystemProxy.Set($"127.0.0.1:{Settings.ProxyPort}", false); b.Line("🌐 Системный прокси Windows → 127.0.0.1:" + Settings.ProxyPort); }
+        if (sysProxy) { SystemProxy.Set($"127.0.0.1:{Settings.ProxyPort}", false); b.Line("🌐 Системный прокси → 127.0.0.1:" + Settings.ProxyPort); }
         ApplyEnv(compat, mixedExists, auth, b);
 
         for (var i = 1; i <= 3; i++)
@@ -632,7 +632,7 @@ public sealed class Tunnel
             DohUrl = S.DohUrl(), DirectDohUrl = S.DirectDohUrl(),
             ClashPort = Box.Clash.Port, ClashSecret = Box.Clash.Secret,
             ProbePort = _probePort, ProbeUser = _probeUser, ProbePass = _probePass,
-            TunStack = S.TunStack, BlockQuic = S.BlockQuic, Fingerprint = Fp,
+            TunStack = S.TunStack, BlockQuic = S.BlockQuic, Fingerprint = Fp, AllowHeavy = S.TlsFpChoice is "chrome" or "firefox",
             RulesDir = Paths.Rules, ServerIp = ip,
             Warp = WarpAcc, WarpAll = S.WarpAll, WarpAi = S.WarpAi || _warpOverride,
             TunIpv6 = _tunIpv6, Compat3067 = compat
@@ -671,7 +671,7 @@ public sealed class Tunnel
         if (!sok || ct.IsCancellationRequested) { b.End(false, ct.IsCancellationRequested ? "отменено" : Box.LastError); await StopEnginesAsync(); return false; }
 
         _compat3067Active = compat;
-        if (sysProxy) { SystemProxy.Set($"127.0.0.1:{Settings.ProxyPort}", false); b.Line("🌐 Системный прокси Windows → 127.0.0.1:" + Settings.ProxyPort + " (⚠️ без пароля — ограничение WinINet)"); }
+        if (sysProxy) { SystemProxy.Set($"127.0.0.1:{Settings.ProxyPort}", false); b.Line("🌐 Системный прокси → 127.0.0.1:" + Settings.ProxyPort + " (⚠️ без пароля — ограничение WinINet)"); }
         if (compat) b.Line("🔌 Вход 127.0.0.1:3067 для программ, настроенных под Karing (Antigravity и т. п.)");
         ApplyEnv(compat, mixedExists, auth, b);
 
@@ -834,7 +834,7 @@ public sealed class Tunnel
         if (healed != null) done.Add("снят мёртвый " + healed);
         VpnCleaner.FlushDns();
         Resolver.Flush();
-        done.Add("кеш DNS Windows и свой сброшены");
+        done.Add("кеш DNS системы и свой сброшены");
         var ghosts = TunJanitor.RemoveGhosts();
         if (ghosts.Count > 0) done.Add($"убраны призраки адаптеров: {string.Join(", ", ghosts)}");
         Journal.Event("🌐 Вернуть интернет: " + string.Join("; ", done));

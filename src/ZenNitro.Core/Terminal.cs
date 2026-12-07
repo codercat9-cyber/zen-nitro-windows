@@ -113,7 +113,7 @@ public static class Terminal
             case "leaks": return string.Join("\n", await t.LeaksAsync());
             case "subs": await t.RefreshSubsAsync(); return $"нод: {t.Nodes.Count}";
             case "cores": return $"sing-box {t.Box.Version()} · Xray {t.Xray.Version()} · AWG {AwgEngine.Build} · zapret2 v1.0.7";
-            case "ver": return $"ZEN NITRO {Subscriptions.Version} (Windows) · .NET {Environment.Version}";
+            case "ver": return $"ZEN NITRO {Subscriptions.Version} ({Subscriptions.Os}) · .NET {Environment.Version}";
             case "proxy":
                 return $"SOCKS5+HTTP 127.0.0.1:{Settings.ProxyPort} · режим {t.S.TunnelMode}" +
                        (arg == "show" ? $" · логин {t.S.LocalUser} · пароль {t.S.LocalPass}" : t.S.LocalAuth ? " · с паролем (proxy show)" : " · без пароля");
@@ -182,7 +182,7 @@ public static class Terminal
         "helpzen" => "helpzen [команда] — подробно и простыми словами про любую команду.",
         "ping" => "ping — заново измерить задержку до всех серверов мимо туннеля.",
         "diag" => "diag — проверка линии до ноды по шагам: адрес, TCP/UDP, TLS с именем ноды, контрольный сайт.",
-        "net" => "net — параллельная проверка всех физических адаптеров Windows (NetCheck) на ya.ru и vk.com.",
+        "net" => "net — параллельная проверка всех физических адаптеров (NetCheck) на ya.ru и vk.com.",
         "wl" => "wl — ноды, годные для белых списков.",
         "proxy" => "proxy [show] — локальный SOCKS5/HTTP-прокси: адрес, порт, логин и пароль.",
         "brain" => "brain [on|off|reset] — статистика и управление мозгом сторожа (WatchBrain, Thompson sampling).",

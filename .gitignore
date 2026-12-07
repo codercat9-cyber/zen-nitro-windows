@@ -4,3 +4,4 @@ obj/
 /data/
 /ZenNitro.exe
 *.user
+dist/

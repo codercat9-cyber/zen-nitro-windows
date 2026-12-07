@@ -17,6 +17,8 @@ namespace ZenNitro.Core;
 public static class Subscriptions
 {
     public static string Version = "3.9.7";
+    // Имя системы для журнала, терминала и заголовков подписки.
+    public static string Os => OperatingSystem.IsWindows() ? "Windows" : "Linux";
 
     private static readonly string[] UnionAgents = { "ZenNitro/{v}", "Hiddify/2.5.7", "v2rayNG/1.9.16", "Happ/4.3.0" };
     private static readonly string[] Agents =
@@ -140,7 +142,7 @@ public static class Subscriptions
             req.Headers.TryAddWithoutValidation("User-Agent", agent);
             req.Headers.TryAddWithoutValidation("Accept", "*/*");
             req.Headers.TryAddWithoutValidation("x-hwid", Hwid(url));
-            req.Headers.TryAddWithoutValidation("x-device-os", "Windows");
+            req.Headers.TryAddWithoutValidation("x-device-os", Os);
             req.Headers.TryAddWithoutValidation("x-ver-os", Environment.OSVersion.Version.ToString());
             req.Headers.TryAddWithoutValidation("x-device-model", "PC");
             using var resp = await Client().SendAsync(req, ct);

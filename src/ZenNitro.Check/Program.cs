@@ -71,6 +71,26 @@ Ok(dec.Count == links.Count, $"подписка base64: {dec.Count} из {links.
 var (stubNodes, stub) = Subscriptions.Decode("vless://u@0.0.0.0:1#Приложение%20не%20поддерживается");
 Ok(stubNodes.Count == 0 && stub.Contains("не поддерживается"), "заглушка 0.0.0.0 — не нода");
 
+// Лёгкое приветствие (sing-box 1.14.6+): тяжёлые отпечатки Reality → edge.
+{
+    string FpOf(Node node, bool heavyOk)
+    {
+        // Без брони: отпечаток берётся из ссылки ноды (с бронёй всегда edge).
+        var cfg = SingBoxConfig.Build(new BoxOptions { Node = node, Armor = false, ClashPort = 9095, ProbePort = 31000, StartBlocked = false, AllowHeavy = heavyOk });
+        return cfg.A("outbounds")!.OfType<System.Text.Json.Nodes.JsonObject>().First(x => x.S("tag") == "proxy").O("tls").O("utls").S("fingerprint");
+    }
+    var real = nodes["vless-reality"];
+    var savedFp = real.Fp;
+    real.Fp = "chrome";
+    Ok(FpOf(real, false) == "edge", "LightHello: Reality chrome → edge");
+    Ok(FpOf(real, true) == "chrome", "LightHello: выбор человека chrome сохраняется");
+    real.Fp = "safari";
+    Ok(FpOf(real, true) == "edge", "LightHello: Reality safari → edge даже при выборе человека");
+    real.Fp = "ios";
+    Ok(FpOf(real, false) == "ios", "LightHello: ios не трогаем");
+    real.Fp = savedFp;
+}
+
 // ---------------------------------------------------------------- 2. sing-box
 Console.WriteLine("\n[2] sing-box check + порядок правил + hardening");
 var hasBox = File.Exists(Paths.SingBox);
@@ -220,14 +240,15 @@ if (File.Exists(Paths.Xray))
 else Ok(false, "нет cores\\xray.exe");
 
 // ---------------------------------------------------------------- 4. zapret2
-Console.WriteLine("\n[4] winws2 --dry-run");
-if (File.Exists(Paths.Winws2))
+var shieldExe = OperatingSystem.IsWindows() ? Paths.Winws2 : Path.Combine(Paths.ZapretDir, "nfqws2");
+Console.WriteLine($"\n[4] {Path.GetFileName(shieldExe)} --dry-run");
+if (File.Exists(shieldExe))
     for (var i = 0; i < ZapretEngine.Presets.Count; i++)
     {
         var (ok, output) = ZapretEngine.DryRun(i);
         Ok(ok, $"пресет {i}: {ZapretEngine.Presets[i].Name}", output.Length > 600 ? output[^600..] : output);
     }
-else Ok(false, "нет cores\\zapret2\\winws2.exe");
+else Ok(false, "нет " + shieldExe);
 
 // ---------------------------------------------------------------- 5. AWG / X25519
 Console.WriteLine("\n[5] AmneziaWG и X25519");
