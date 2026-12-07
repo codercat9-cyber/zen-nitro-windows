@@ -44,6 +44,7 @@ public sealed class BoxOptions
     public string TunStack = "auto";
     public bool BlockQuic = true;
     public string Fingerprint = "edge";
+    public bool AllowHeavy;                // человек сам выбрал chrome/firefox — тяжёлое приветствие не трогаем
     public string RulesDir = "";
     public string ServerIp = "";           // адрес ноды, разрешённый заранее нашим DoH
     public Net.WarpAccount? Warp;          // WARP на выходе ноды (detour через proxy)
@@ -194,6 +195,9 @@ public static class SingBoxConfig
         else if (useVpn)
             outbounds.Add(Outbound(n!, ds, o));
         outbounds.Add(new JsonObject { ["type"] = "direct", ["tag"] = "direct" });
+        // sing-box 1.14.6+: тяжёлые отпечатки Reality → edge (см. LightHello).
+        var light = LightHello.Apply(outbounds, o.AllowHeavy);
+        if (light.Count > 0) Journal.Parse("🪶 Лёгкое приветствие: " + string.Join(", ", light));
 
         var finalTag = useSelector ? SelectorTag : realTarget;
 

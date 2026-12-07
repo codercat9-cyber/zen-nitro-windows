@@ -17,7 +17,7 @@ namespace ZenNitro.Core.Engines;
 public sealed class AwgEngine : ProcEngine
 {
     protected override string Tag => "AWG";
-    public const string Build = "v3.1.20260828";
+    public const string Build = "v3.1.20261116";
     private string _endpointIp = "";
     private int _physIdx = -1;
     private string _gateway = "";

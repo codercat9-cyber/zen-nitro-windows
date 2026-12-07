@@ -34,6 +34,26 @@ cidr4() { [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}(/([0-9]|[12][0-9]|3[0-2]))?$ ]
 cidr6() { [[ "$1" =~ ^[0-9a-fA-F:]+(/([0-9]|[1-9][0-9]|1[01][0-9]|12[0-8]))?$ ]] && [[ "$1" == *:* ]]; }
 ip_ok() { cidr4 "$1" || cidr6 "$1"; }
 
+# Аргументы nfqws2 для пресета щита 0–5 (те же шесть, что ZapretEngine.Presets
+# в Windows) → массив A. Пути — отдельными словами: папка может быть с пробелами.
+shield_args() {
+  local n="$1" Z="$2" fool="ip_autottl=-2,3-20:ip6_autottl=-2,3-20" rest
+  A=("--lua-init=@$Z/lua/zapret-lib.lua" "--lua-init=@$Z/lua/zapret-antidpi.lua")
+  case "$n" in
+    0) A+=("--lua-init=@$Z/lua/zapret-auto.lua")
+       rest="--filter-tcp=80,443 --filter-l7=http,tls --out-range=-s34228 --in-range=-s5556 --lua-desync=circular:fails=3 --in-range=x --payload=tls_client_hello --lua-desync=multisplit:pos=1,midsld:strategy=1 --lua-desync=fake:blob=fake_default_tls:tcp_md5:repeats=6:strategy=2 --lua-desync=multidisorder:pos=midsld:strategy=2 --lua-desync=fake:blob=fake_default_tls:$fool:repeats=6:tls_mod=rnd,dupsid,sni=www.google.com:strategy=3 --lua-desync=fakedsplit:pos=midsld:$fool:strategy=3 --payload=http_req --lua-desync=multisplit:pos=method+2:strategy=1 --lua-desync=fake:blob=fake_default_http:tcp_md5:strategy=2 --lua-desync=multisplit:pos=host+1:strategy=2 --lua-desync=fakedsplit:pos=host+1:$fool:strategy=3" ;;
+    1) rest="--filter-tcp=80,443 --filter-l7=http,tls --out-range=-d10 --payload=tls_client_hello --lua-desync=multisplit:pos=1,midsld --payload=http_req --lua-desync=multisplit:pos=method+2" ;;
+    2) rest="--filter-tcp=80,443 --filter-l7=http,tls --out-range=-d10 --payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:tcp_md5:repeats=6:tls_mod=rnd,dupsid --lua-desync=multidisorder:pos=1,midsld --payload=http_req --lua-desync=fake:blob=fake_default_http:tcp_md5 --lua-desync=fakedsplit:pos=host+1:tcp_md5" ;;
+    3) rest="--filter-tcp=80,443 --filter-l7=http,tls --out-range=-d10 --payload=tls_client_hello --lua-desync=multisplit:pos=1,sniext+1,host+1,midsld,endhost-1 --payload=http_req --lua-desync=multisplit:pos=method+2,host+1,midsld" ;;
+    4) rest="--filter-tcp=80,443 --filter-l7=http,tls --out-range=-d10 --payload=tls_client_hello --lua-desync=multisplit:pos=2 --payload=http_req --lua-desync=multisplit:pos=method+2" ;;
+    5) rest="--filter-tcp=80,443 --filter-l7=http,tls --out-range=-d10 --payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:$fool:repeats=6:tls_mod=rnd,dupsid,sni=www.google.com --lua-desync=fakedsplit:pos=midsld:$fool --payload=http_req --lua-desync=fake:blob=fake_default_http:$fool --lua-desync=fakedsplit:pos=host+1:$fool" ;;
+    *) die "пресет" ;;
+  esac
+  [ "$n" != 4 ] && rest="$rest --new --filter-udp=443 --filter-l7=quic --payload=quic_initial --lua-desync=fake:blob=fake_default_quic:repeats=6"
+  local R; read -ra R <<<"$rest"
+  A+=("${R[@]}")
+}
+
 cmd="${1:-}"; shift || true
 case "$cmd" in
 
@@ -160,21 +180,10 @@ shield-on)
   [ -z "$excl" ] || cidr4 "$excl" || die "адрес ноды"
   Z=/usr/local/libexec/zen-nitro/zapret2
   [ -x "$Z/nfqws2" ] || die "нет $Z/nfqws2 — запустите разовую настройку ещё раз"
-  L="--lua-init=@$Z/lua/zapret-lib.lua --lua-init=@$Z/lua/zapret-antidpi.lua"
-  fool="ip_autottl=-2,3-20:ip6_autottl=-2,3-20"
-  case "$preset" in
-    0) A="$L --lua-init=@$Z/lua/zapret-auto.lua --filter-tcp=80,443 --filter-l7=http,tls --out-range=-s34228 --in-range=-s5556 --lua-desync=circular:fails=3 --in-range=x --payload=tls_client_hello --lua-desync=multisplit:pos=1,midsld:strategy=1 --lua-desync=fake:blob=fake_default_tls:tcp_md5:repeats=6:strategy=2 --lua-desync=multidisorder:pos=midsld:strategy=2 --lua-desync=fake:blob=fake_default_tls:$fool:repeats=6:tls_mod=rnd,dupsid,sni=www.google.com:strategy=3 --lua-desync=fakedsplit:pos=midsld:$fool:strategy=3 --payload=http_req --lua-desync=multisplit:pos=method+2:strategy=1 --lua-desync=fake:blob=fake_default_http:tcp_md5:strategy=2 --lua-desync=multisplit:pos=host+1:strategy=2 --lua-desync=fakedsplit:pos=host+1:$fool:strategy=3" ;;
-    1) A="$L --filter-tcp=80,443 --filter-l7=http,tls --out-range=-d10 --payload=tls_client_hello --lua-desync=multisplit:pos=1,midsld --payload=http_req --lua-desync=multisplit:pos=method+2" ;;
-    2) A="$L --filter-tcp=80,443 --filter-l7=http,tls --out-range=-d10 --payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:tcp_md5:repeats=6:tls_mod=rnd,dupsid --lua-desync=multidisorder:pos=1,midsld --payload=http_req --lua-desync=fake:blob=fake_default_http:tcp_md5 --lua-desync=fakedsplit:pos=host+1:tcp_md5" ;;
-    3) A="$L --filter-tcp=80,443 --filter-l7=http,tls --out-range=-d10 --payload=tls_client_hello --lua-desync=multisplit:pos=1,sniext+1,host+1,midsld,endhost-1 --payload=http_req --lua-desync=multisplit:pos=method+2,host+1,midsld" ;;
-    4) A="$L --filter-tcp=80,443 --filter-l7=http,tls --out-range=-d10 --payload=tls_client_hello --lua-desync=multisplit:pos=2 --payload=http_req --lua-desync=multisplit:pos=method+2" ;;
-    5) A="$L --filter-tcp=80,443 --filter-l7=http,tls --out-range=-d10 --payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:$fool:repeats=6:tls_mod=rnd,dupsid,sni=www.google.com --lua-desync=fakedsplit:pos=midsld:$fool --payload=http_req --lua-desync=fake:blob=fake_default_http:$fool --lua-desync=fakedsplit:pos=host+1:$fool" ;;
-  esac
-  [ "$preset" != 4 ] && A="$A --new --filter-udp=443 --filter-l7=quic --payload=quic_initial --lua-desync=fake:blob=fake_default_quic:repeats=6"
+  shield_args "$preset" "$Z"
   [ -f /run/zen-nitro-nfqws2.pid ] && kill "$(cat /run/zen-nitro-nfqws2.pid)" 2>/dev/null || true
   nft delete table inet zen_nitro_shield 2>/dev/null || true
-  # shellcheck disable=SC2086
-  "$Z/nfqws2" --qnum=210 --fwmark=0x40000000 --daemon --pidfile=/run/zen-nitro-nfqws2.pid $A
+  "$Z/nfqws2" --qnum=210 --fwmark=0x40000000 --daemon --pidfile=/run/zen-nitro-nfqws2.pid "${A[@]}"
   ex4=""; [ -n "$excl" ] && ex4="ip daddr != $excl"
   exs=""; [ -n "$excl" ] && exs="ip saddr != $excl"
   nft -f - <<EOF
@@ -199,9 +208,18 @@ shield-off)
   echo off
   ;;
 shield-check)
-  # Проверка аргументов всех пресетов без перехвата (nfqws2 --dry-run).
-  Z=/usr/local/libexec/zen-nitro/zapret2
-  "$Z/nfqws2" --dry-run --lua-init=@$Z/lua/zapret-lib.lua --lua-init=@$Z/lua/zapret-antidpi.lua --filter-tcp=443 --lua-desync=multisplit:pos=1,midsld && echo ok
+  # Пресеты щита через nfqws2 --dry-run (без перехвата): shield-check [N] [папка].
+  # От root — только своя копия в libexec; папку zapret2 можно указать лишь
+  # без root (проверка сборки), иначе через sudo подсунули бы свой бинарник.
+  only="${1:-}"; Z=/usr/local/libexec/zen-nitro/zapret2
+  [ -z "$only" ] || [[ "$only" =~ ^[0-5]$ ]] || die "пресет"
+  if [ "$(id -u)" != 0 ] && [ -n "${2:-}" ]; then Z="$2"; fi
+  [ -x "$Z/nfqws2" ] || die "нет $Z/nfqws2"
+  for n in ${only:-0 1 2 3 4 5}; do
+    shield_args "$n" "$Z"
+    out="$("$Z/nfqws2" --dry-run --qnum=210 "${A[@]}" 2>&1)" || die "пресет $n: $(tail -2 <<<"$out")"
+  done
+  echo ok
   ;;
 
 # --------------------------------------------------------------- прочее

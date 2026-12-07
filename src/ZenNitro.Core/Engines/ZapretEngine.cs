@@ -204,8 +204,18 @@ public sealed class ZapretEngine : ProcEngine
     {
         try
         {
-            // Linux: nfqws2 из cores/zapret2 — те же пресеты без ключей WinDivert (--wf-*).
+            // Linux: пресеты живут в корневом помощнике (от пользователя туда идёт
+            // только номер) — проверяем ровно их: shield-check N <cores/zapret2>.
             var linux = !OperatingSystem.IsWindows();
+            if (linux)
+            {
+                var h = new System.Diagnostics.ProcessStartInfo("bash") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+                foreach (var a in new[] { System.IO.Path.Combine(Paths.Root, "linux", "zen-nitro-helper.sh"), "shield-check", preset.ToString(), Paths.ZapretDir }) h.ArgumentList.Add(a);
+                using var hp = System.Diagnostics.Process.Start(h)!;
+                var ho = hp.StandardOutput.ReadToEnd() + hp.StandardError.ReadToEnd();
+                hp.WaitForExit(15000);
+                return (hp.ExitCode == 0, ho.Trim());
+            }
             var psi = new System.Diagnostics.ProcessStartInfo(linux ? System.IO.Path.Combine(Paths.ZapretDir, "nfqws2") : Paths.Winws2)
             {
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
