@@ -20,6 +20,20 @@ public static class TunJanitor
     public static List<string> RemoveGhosts()
     {
         var removed = new List<string>();
+        if (!OperatingSystem.IsWindows())
+        {
+            // Linux: TUN ядра исчезает вместе с процессом, но после kill -9 могут
+            // остаться интерфейсы zentunN / zenawgN (persist) — их и снимаем. Зовётся
+            // перед подъёмом, когда своих ядер уже нет.
+            try
+            {
+                foreach (var n in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+                    if (System.Text.RegularExpressions.Regex.IsMatch(n.Name, "^zen(tun|awg)[0-9]$") && LinuxRoot.Run("link-del", n.Name).ok)
+                        removed.Add(n.Name);
+            }
+            catch { }
+            return removed;
+        }
         var set = SetupDiGetClassDevsW(ref NetClass, null, IntPtr.Zero, 0);   // без DIGCF_PRESENT — с отсутствующими
         if (set == IntPtr.Zero || set == new IntPtr(-1)) return removed;
         try

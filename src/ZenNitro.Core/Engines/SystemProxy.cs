@@ -27,6 +27,7 @@ public static class SystemProxy
     // новые процессы (Antigravity, терминал) подхватят; уже запущенные — нет.
     public static void SetEnv(string url)
     {
+        if (!OperatingSystem.IsWindows()) { SystemProxyLinux.WriteEnv(url); _envValue = url; return; }
         foreach (var n in EnvNames)
             try { Environment.SetEnvironmentVariable(n, url, EnvironmentVariableTarget.User); } catch { }
         try
@@ -44,6 +45,7 @@ public static class SystemProxy
     // Снять наши переменные (только если там всё ещё наше значение).
     public static void ClearEnv(string url)
     {
+        if (!OperatingSystem.IsWindows()) { SystemProxyLinux.RemoveEnv(url); if (_envValue == url) _envValue = ""; return; }
         foreach (var n in EnvNames)
             try
             {
@@ -56,6 +58,13 @@ public static class SystemProxy
 
     public static void Set(string hostPort, bool env)
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            SystemProxyLinux.Set(hostPort);
+            if (env) { _envValue = "http://" + hostPort; SystemProxyLinux.WriteEnv(_envValue); }
+            Active = true;
+            return;
+        }
         using var k = Registry.CurrentUser.OpenSubKey(Key, true);
         if (k == null) return;
         _saved ??= ((int)(k.GetValue("ProxyEnable") ?? 0), (string)(k.GetValue("ProxyServer") ?? ""), (string)(k.GetValue("ProxyOverride") ?? ""));
@@ -77,6 +86,13 @@ public static class SystemProxy
     public static void Clear()
     {
         if (!Active && _saved == null && _envValue.Length == 0) return;
+        if (!OperatingSystem.IsWindows())
+        {
+            if (Active) SystemProxyLinux.Clear();
+            if (_envValue.Length > 0 && _envValue != CompatUrl) SystemProxyLinux.RemoveEnv(_envValue);
+            _envValue = ""; Active = false;
+            return;
+        }
         using var k = Registry.CurrentUser.OpenSubKey(Key, true);
         if (k != null && _saved != null)
         {
@@ -96,6 +112,7 @@ public static class SystemProxy
     // Если прошлый запуск упал с поднятым прокси на наш порт — снять.
     public static void HealStale(int port)
     {
+        if (!OperatingSystem.IsWindows()) { SystemProxyLinux.HealDead(0); return; }
         using var k = Registry.CurrentUser.OpenSubKey(Key, true);
         if (k == null) return;
         var server = (string)(k.GetValue("ProxyServer") ?? "");
@@ -113,6 +130,7 @@ public static class SystemProxy
     // переменные не трогаем, даже пока туннель выключен.
     public static string? HealAnyDead(int keepPort = 0)
     {
+        if (!OperatingSystem.IsWindows()) return SystemProxyLinux.HealDead(keepPort);
         var healed = new List<string>();
         try
         {
@@ -167,6 +185,7 @@ public static class SystemProxy
 
     public static void Refresh()
     {
+        if (!OperatingSystem.IsWindows()) return;
         try
         {
             InternetSetOption(IntPtr.Zero, 39, IntPtr.Zero, 0);  // INTERNET_OPTION_SETTINGS_CHANGED

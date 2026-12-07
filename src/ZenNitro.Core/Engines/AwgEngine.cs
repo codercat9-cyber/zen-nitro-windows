@@ -61,8 +61,31 @@ public sealed class AwgEngine : ProcEngine
 
     private static string Bool(string v) => v.Trim().ToLowerInvariant() is "on" or "1" or "true" or "yes" or "y" or "enabled" ? "true" : "false";
 
+    // Linux: UAPI amneziawg-go — unix-сокет /run/amneziawg/<интерфейс>.sock
+    // (каталог от имени пользователя готовит помощник: awg-prep).
+    private static string LinuxSock => $"/run/amneziawg/{Physical.AwgName}.sock";
+
+    private static string IpcUnix(string request, int timeoutMs)
+    {
+        using var s = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        s.ReceiveTimeout = timeoutMs; s.SendTimeout = timeoutMs;
+        s.Connect(new UnixDomainSocketEndPoint(LinuxSock));
+        s.Send(Encoding.UTF8.GetBytes(request));
+        var sb = new StringBuilder();
+        var buf = new byte[8192];
+        while (true)
+        {
+            var n = s.Receive(buf);
+            if (n <= 0) break;
+            sb.Append(Encoding.UTF8.GetString(buf, 0, n));
+            if (sb.ToString().Contains("\n\n")) break;
+        }
+        return sb.ToString();
+    }
+
     private static string Ipc(string request, int timeoutMs = 4000)
     {
+        if (!OperatingSystem.IsWindows()) return IpcUnix(request, timeoutMs);
         using var pipe = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut);
         pipe.Connect(timeoutMs);
         var data = Encoding.ASCII.GetBytes(request);
@@ -119,9 +142,65 @@ public sealed class AwgEngine : ProcEngine
         return (parts[0], mask, prefix);
     }
 
+    // ---------------------------------------------------------------- Linux
+    // amneziawg-go с CAP_NET_ADMIN (копия из /usr/local/libexec/zen-nitro)
+    // поднимает интерфейс zenawg0 от имени пользователя; адреса, маршруты (как
+    // wg-quick: таблица 51820 + «not fwmark») и DNS ставит корневой помощник.
+    // Собственные пакеты AWG — с меткой: мимо туннеля и сквозь kill switch.
+    private bool StartLinux(AwgProfile p, Action<string> onLog)
+    {
+        var reaped = ReapByName("amneziawg-go");
+        if (reaped > 0) onLog($"♻️ Погасил брошенный amneziawg-go ({reaped})");
+        if (!File.Exists(Paths.Awg)) { LastError = "нет cores/amneziawg-go"; return false; }
+        if (!LinuxRoot.Installed) { LastError = LinuxRoot.SetupHint; return false; }
+        _endpointIp = Resolver.Resolve(p.EndpointHost) ?? "";
+        if (_endpointIp.Length == 0) { LastError = $"адрес {p.EndpointHost} не найден"; return false; }
+        onLog($"🔎 {p.EndpointHost} → {_endpointIp}");
+
+        var prep = LinuxRoot.Run("awg-prep");
+        if (!prep.ok) { LastError = "каталог UAPI: " + prep.output; return false; }
+        try
+        {
+            Launch(Paths.Awg, new[] { "-f", Physical.AwgName }, Paths.Cores, line =>
+            {
+                if (line.Contains("Error") || line.Contains("Failed") || line.Contains("handshake") || line.Contains("started"))
+                    onLog("[AWG] " + (line.Length > 200 ? line[..200] : line));
+            });
+        }
+        catch (Exception e) { LastError = e.Message; return false; }
+
+        var ok = false;
+        for (var i = 0; i < 40 && !ok; i++)
+        {
+            if (Proc is { HasExited: true })
+            {
+                LastError = $"amneziawg-go завершился (код {Proc.ExitCode})" +
+                    (Paths.Awg.StartsWith(Paths.LinuxLibexec) ? "" : " — у ядра нет права на TUN: " + LinuxRoot.SetupHint);
+                return false;
+            }
+            try { Ipc("get=1\n\n", 300); ok = true; } catch { Thread.Sleep(150); }
+        }
+        if (!ok) { LastError = "UAPI amneziawg-go не ответил"; return false; }
+
+        var resp = Ipc("set=1\n" + $"fwmark={Config.SingBoxConfig.LinuxMark}\n" + BuildUapi(p, _endpointIp) + "\n");
+        if (!resp.Contains("errno=0")) { LastError = "ядро отвергло конфиг: " + resp.Trim().Replace("\n", " "); return false; }
+
+        var addrs = string.Join(",", p.Addresses.Where(a => a.Length > 0));
+        var dns = p.Dns.Where(d => IPAddress.TryParse(d, out _)).ToList();
+        if (dns.Count == 0) dns.Add("9.9.9.9");
+        var full = p.AllowedIps.Any(x => x.StartsWith("0.0.0.0/0"));
+        var routes = full ? "full" : string.Join(",", p.AllowedIps.Where(x => x.Length > 0));
+        var up = LinuxRoot.Run("awg-up", Physical.AwgName, p.Mtu.ToString(), addrs, string.Join(",", dns), routes.Length > 0 ? routes : "full");
+        if (!up.ok) { LastError = "адреса и маршруты AWG: " + up.output; return false; }
+
+        onLog($"🔐 AWG ({p.Badge()}) поднят: интерфейс {Physical.AwgName}, сервер {_endpointIp}:{p.EndpointPort}");
+        return true;
+    }
+
     public bool Start(AwgProfile p, Action<string> onLog)
     {
         Stop();
+        if (!OperatingSystem.IsWindows()) return StartLinux(p, onLog);
         var reaped = ReapByName("amneziawg-go.exe");
         if (reaped > 0) onLog($"♻️ Погасил брошенный amneziawg-go ({reaped})");
         if (!File.Exists(Paths.Awg)) { LastError = "нет cores\\amneziawg-go.exe"; return false; }
@@ -219,6 +298,13 @@ public sealed class AwgEngine : ProcEngine
     public new void Stop()
     {
         base.Stop();
+        if (!OperatingSystem.IsWindows())
+        {
+            // Правила и таблица 51820 — снять, интерфейс уходит вместе с ядром.
+            if (_endpointIp.Length > 0) LinuxRoot.Run("awg-down", Physical.AwgName);
+            _endpointIp = "";
+            return;
+        }
         if (_endpointIp.Length > 0 && _physIdx > 0 && !_endpointIp.Contains(':'))
             Netsh($"interface ipv4 delete route {_endpointIp}/32 interface={_physIdx} store=active");
         _endpointIp = "";

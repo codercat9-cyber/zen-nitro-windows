@@ -625,7 +625,7 @@ public sealed class Tunnel
             ProxyMode = proxyMode, LocalProxy = S.TunnelMode == "tun+proxy",
             FrontDomain = S.WlMode && n.Frontable() ? S.WlDomain : "",
             HyDown = S.HyBoost ? S.HyDown : 0, HyUp = S.HyBoost ? S.HyUp : 0,
-            BypassApps = S.BypassApps, DirectProcesses = viaXray ? new[] { "xray.exe" } : Array.Empty<string>(),
+            BypassApps = S.BypassApps, DirectProcesses = viaXray ? new[] { OperatingSystem.IsWindows() ? "xray.exe" : "xray" } : Array.Empty<string>(),
             UserBlock = S.UserBlock, UserProxy = S.UserProxy, UserDirect = S.UserDirect,
             LanProxy = S.LanProxy, LanUser = S.LanUser, LanPass = S.LanPass,
             LocalUser = auth ? S.LocalUser : "", LocalPass = auth ? S.LocalPass : "",

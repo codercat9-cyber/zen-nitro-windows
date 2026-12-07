@@ -38,7 +38,9 @@ public static class VpnCleaner
         "system", "smss", "csrss", "wininit", "winlogon", "services", "lsass", "svchost", "fontdrvhost",
         "dwm", "explorer", "audiodg", "spoolsv", "taskhostw", "sihost", "ctfmon", "runtimebroker", "dllhost",
         "conhost", "wudfhost", "memory compression", "registry", "idle",
-        "antigravity", "powershell", "pwsh", "cmd", "windowsterminal", "wt", "code", "devenv", "claude"
+        "antigravity", "powershell", "pwsh", "cmd", "windowsterminal", "wt", "code", "devenv", "claude",
+        // Linux: удалённый доступ владельца и его системный щит — не чужие VPN.
+        "yggdrasil", "nfqws", "nfqws2", "tpws", "systemd", "networkmanager", "systemd-resolved"
     };
 
     public sealed record Rogue(int Pid, string Name, string Path);
@@ -60,9 +62,10 @@ public static class VpnCleaner
                 if (p.Id == me || p.Id <= 4 || NeverTouch.Contains(p.ProcessName) || !Matches(p.ProcessName)) continue;
                 var path = "";
                 try { path = p.MainModule?.FileName ?? ""; } catch { }
-                if (path.StartsWith(Paths.Cores, StringComparison.OrdinalIgnoreCase)) continue;   // наши ядра
+                if (path.StartsWith(Paths.Cores, StringComparison.OrdinalIgnoreCase) ||
+                    path.StartsWith(Paths.LinuxLibexec, StringComparison.Ordinal)) continue;          // наши ядра
                 if (ParentPid(p.Id) == me) continue;                                               // наши дети
-                res.Add(new Rogue(p.Id, p.ProcessName + ".exe", path));
+                res.Add(new Rogue(p.Id, p.ProcessName + (OperatingSystem.IsWindows() ? ".exe" : ""), path));
             }
             catch { }
             finally { p.Dispose(); }
@@ -92,11 +95,23 @@ public static class VpnCleaner
 
     public static void FlushDns()
     {
+        if (!OperatingSystem.IsWindows()) { LinuxRoot.Run("dns-flush"); return; }   // systemd-resolved
         try { DnsFlushResolverCache(); } catch { }
     }
 
     private static int ParentPid(int pid)
     {
+        if (!OperatingSystem.IsWindows())
+        {
+            // /proc/<pid>/stat: «pid (имя) состояние ppid …» — имя может содержать пробелы.
+            try
+            {
+                var st = File.ReadAllText($"/proc/{pid}/stat");
+                var rest = st[(st.LastIndexOf(')') + 2)..].Split(' ');
+                return int.TryParse(rest[1], out var pp) ? pp : -1;
+            }
+            catch { return -1; }
+        }
         try
         {
             var pbi = new PROCESS_BASIC_INFORMATION();

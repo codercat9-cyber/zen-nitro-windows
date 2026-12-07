@@ -50,6 +50,15 @@ for core in sing-box amneziawg-go; do
   echo "· $core → $LIB/$core ($(sha256sum "$LIB/$core" | cut -c1-16)…, права: $(getcap "$LIB/$core" | sed 's/.* //'))"
 done
 
+# Щит zapret2: nfqws2 и Lua — тоже в корневую папку: помощник запускает щит
+# от root, а файлы, доступные пользователю на запись, root исполнять не должен.
+if [ -x "$ROOT/cores/zapret2/nfqws2" ]; then
+  install -d -m 0755 -o root -g root "$LIB/zapret2" "$LIB/zapret2/lua"
+  install -m 0755 -o root -g root "$ROOT/cores/zapret2/nfqws2" "$LIB/zapret2/nfqws2"
+  for f in "$ROOT"/cores/zapret2/lua/*.lua; do install -m 0644 -o root -g root "$f" "$LIB/zapret2/lua/"; done
+  echo "· щит zapret2 → $LIB/zapret2 ($("$LIB/zapret2/nfqws2" --version 2>&1 | grep -o 'v[0-9.]*' | head -1))"
+fi
+
 install -m 0755 -o root -g root "$ROOT/linux/zen-nitro-helper.sh" "$LIB/zen-nitro-helper.sh"
 echo "· помощник → $LIB/zen-nitro-helper.sh"
 

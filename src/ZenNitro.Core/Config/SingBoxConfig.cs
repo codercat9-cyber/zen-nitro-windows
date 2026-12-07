@@ -64,6 +64,8 @@ public sealed class BoxOptions
 //  • обязательный пароль на LAN (0.0.0.0) и случайный keepalive при AntiMl.
 public static class SingBoxConfig
 {
+    // Метка исходящих ядер Zen на Linux — та же, что MARK в linux/zen-nitro-helper.sh.
+    public const int LinuxMark = 0x5a4e;
     public const string Boot = "boot-dns";
     public const string Sys = "sys-dns";
     public const string SelectorTag = "proxy-sel";
@@ -281,6 +283,10 @@ public static class SingBoxConfig
             ["default_domain_resolver"] = new JsonObject { ["server"] = Boot, ["strategy"] = ds }
         };
         if (ruleSet.Count > 0) route["rule_set"] = ruleSet;
+        // Linux: все исходящие ядра — с меткой. По ней kill switch (nftables,
+        // linux/zen-nitro-helper.sh) пускает ядро наружу, пока весь остальной
+        // трафик закрыт. Право ставить метку у ядра есть (CAP_NET_ADMIN).
+        if (!OperatingSystem.IsWindows()) route["default_mark"] = LinuxMark;
 
         // ---- DNS (Split-DNS + Fake-IP + DoH мимо/внутри туннеля) ----
         // remote-dns идёт через реальный выход (proxy), чтобы probe-in мог
