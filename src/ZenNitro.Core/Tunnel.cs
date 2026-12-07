@@ -73,6 +73,7 @@ public sealed class Tunnel
     private DateTime _shapeAt;
     private long _traffic, _trafTot;
     private bool _pq;   // текущей ноде нужен полный Chrome (сервер REALITY ≥ 26.9)
+    private readonly HashSet<string> _pqTried = new();   // кому уже давали полный Chrome за это подключение
     private int _zIf;
     private string _zExclude = "";
     private int _tunIdx;
@@ -562,6 +563,7 @@ public sealed class Tunnel
                 Visible.Where(n => n != first && !n.Gone && n.Supported() && (n.Ping is > 0 and < 900 || n.LastOkAt > 0))).Take(3));
 
         var net = Physical.Kind();
+        _pqTried.Clear();
         foreach (var n in candidates)
         {
             ct.ThrowIfCancellationRequested();
@@ -819,7 +821,7 @@ public sealed class Tunnel
             await Task.Delay(700, ct);
         }
         if (ct.IsCancellationRequested) { b.End(false, "отменено"); await StopEnginesAsync(); return false; }
-        if (pqHit)
+        if (pqHit && _pqTried.Add(pqKey))
         {
             // Сервер подставил настоящий сайт: либо ему нужен постквантовый ключ
             // (REALITY ≥ 26.9), либо ключи ноды сменились. Та же нода с полным
