@@ -39,7 +39,7 @@ ZEN NITRO\
 ## Сборка и проверка
 
 ```powershell
-.\tools\publish.ps1 -Check          # сборка + 233 проверки: sing-box check, xray -test, winws2 --dry-run, AWG, X25519, обучение нейросети, формы шейпера
+.\tools\publish.ps1 -Check          # сборка + 237 проверок: sing-box check, xray -test, winws2 --dry-run, AWG, X25519, обучение нейросети, формы шейпера
 dotnet run --project src\ZenNitro.Check -c Release -- e2e "C:\Users\KOT\Desktop\ZEN NITRO"   # сквозной тест (режим прокси, локальные серверы)
 ```
 

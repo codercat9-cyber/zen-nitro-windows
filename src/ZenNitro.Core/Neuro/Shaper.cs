@@ -526,7 +526,7 @@ public static class Shaper
         if (froze) Interlocked.Exchange(ref _reshapedAt, Now);
         say.Add($"🧬 Шейпер пересобирает пакеты{(froze ? "" : " по твоей просьбе")}: {pick.Shape.Text(lv.Space)}" +
                 (fr is { } f ? $" · прошлая форма прожила на {f.r:0.00}" : "") +
-                $" — {pick.Why}. Нода та же, отпечаток тот же");
+                $" — {(froze ? pick.Why : pick.Why.Replace("канал замёрз — пересобираю пакеты", "новая форма"))}. Нода та же, отпечаток тот же");
         return new Reshaped(pick.Shape, say);
     }
 
@@ -544,6 +544,12 @@ public static class Shaper
         lock (Gate) { S.Log.Clear(); S.Misses = 0; _pend = null; Save(); }
     }
 
+    // Что показывать в сводке для класса ноды: у UDP (Hysteria2) крутятся только
+    // прыжки, у TCP — всё, кроме них (как ViewOf в Android).
+    public static Space ViewOf(string cls) => cls == "udp"
+        ? new Space(cls, false, false, false, false, false, true, false)
+        : new Space(cls, true, true, true, cls == "tls", cls == "xhttp", false, true);
+
     public static List<string> Summary()
     {
         var recs = Load();
@@ -556,7 +562,7 @@ public static class Shaper
             var h = int.TryParse(p.ElementAtOrDefault(2), out var hh) ? hh : 0;
             out_.Add($"{p[0]} · {p.ElementAtOrDefault(1)} · {h * 6}–{h * 6 + 6} ч ({g.Count()}):");
             foreach (var k in g.GroupBy(r => r.Key).Select(x => (k: x.Key, m: x.Average(r => r.R), n: x.Count())).OrderByDescending(x => x.m).Take(3))
-                out_.Add($"   {k.m:0.00} ×{k.n}  " + (ShapeOf(k.k)?.Text() ?? k.k));
+                out_.Add($"   {k.m:0.00} ×{k.n}  " + (ShapeOf(k.k)?.Text(ViewOf(p.ElementAtOrDefault(1) ?? "")) ?? k.k));
         }
         return out_;
     }

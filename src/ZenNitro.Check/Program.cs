@@ -350,6 +350,12 @@ Console.WriteLine("\n[8] Шейпер — форма пакетов (ансам�
 {
     Ok(Shaper.Bucket("Tele2", 8) == 5 && Shaper.Bucket("wifi", 8) == 0, "шейпер: FNV-1a как у Android (Tele2 → 5, wifi → 0)");
     var b0 = Shaper.Base("light", fragOn: true, muxOn: false, userHeavy: false);
+    {
+        var hs = b0 with { HLo = 25, HHi = 50, Xmux = 2 };
+        var sumX = hs.Text(Shaper.ViewOf("xhttp"));
+        Ok(hs.Text(Shaper.ViewOf("udp")) == "UDP-поток каждые 25–50 с" && sumX.Contains("нарезка") && sumX.Contains("отпечаток") && !sumX.Contains("UDP"),
+           "шейпер: сводка про Hysteria2 — только прыжки, про TCP — без прыжков");
+    }
     var odd = b0 with { Frag = 2, FLo = 3, FHi = 9, DLo = 0, DHi = 4, Reroll = 0, Mux = true, Xmux = 3, HLo = 5, HHi = 12, Fp = "ios" };
     Ok(Shaper.ShapeOf(odd.Key) == odd, $"шейпер: ключ формы туда-обратно ({odd.Key})");
 
