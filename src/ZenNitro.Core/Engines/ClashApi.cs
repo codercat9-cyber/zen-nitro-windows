@@ -89,6 +89,56 @@ public sealed class ClashApi
         catch { return ""; }
     }
 
+    // Режим ядра (clash_mode) на лету — Google через IPv6 выхода
+    // (SingBoxConfig.Google6Mode). Ядро помнит режим в cache_file между
+    // подъёмами, поэтому ставим его после КАЖДОГО подъёма.
+    public async Task<bool> SetModeAsync(string mode)
+    {
+        try
+        {
+            using var req = Req(HttpMethod.Patch, "/configs");
+            req.Content = new StringContent(new JsonObject { ["mode"] = mode }.ToJsonString(), Encoding.UTF8, "application/json");
+            using var r = await _http.SendAsync(req);
+            return r.IsSuccessStatusCode;
+        }
+        catch { return false; }
+    }
+
+    public async Task<string> ModeAsync()
+    {
+        try
+        {
+            using var r = await _http.SendAsync(Req(HttpMethod.Get, "/configs"));
+            return r.IsSuccessStatusCode ? J.ParseObj(await r.Content.ReadAsStringAsync()).S("mode") : "";
+        }
+        catch { return ""; }
+    }
+
+    // Как domain_suffix у sing-box: «google.com» — сам домен и всё под ним.
+    public static bool MatchesSuffix(string host, IEnumerable<string> suffixes)
+    {
+        host = host.ToLowerInvariant().TrimEnd('.');
+        return suffixes.Any(s => { var t = s.TrimStart('.'); return host == t || host.EndsWith("." + t); });
+    }
+
+    // Закрыть соединения к этим именам: приложение переоткроет их по новым правилам.
+    public async Task<int> CloseMatchingAsync(IEnumerable<string> suffixes)
+    {
+        var n = 0;
+        var list = suffixes.ToList();
+        foreach (var c in await ConnectionsAsync())
+        {
+            if (c.Id.Length == 0 || !MatchesSuffix(c.Host, list)) continue;
+            try
+            {
+                using var r = await _http.SendAsync(Req(HttpMethod.Delete, $"/connections/{Uri.EscapeDataString(c.Id)}"));
+                if (r.IsSuccessStatusCode) n++;
+            }
+            catch { }
+        }
+        return n;
+    }
+
     // Сбросить все текущие соединения ядра (WatchBrain Act.Reset / мягкая встряска).
     public async Task<bool> CloseAllConnectionsAsync()
     {

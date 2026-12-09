@@ -524,7 +524,7 @@ public sealed class Tunnel
         var b = Journal.Begin($"🔐 AWG · {p.Display()}");
         SetStage("Поднимаю AmneziaWG…");
         if (S.DpiOn) { _zIf = Physical.IfIndex(); _zExclude = ""; await Task.Run(() => Zapret.Start(S.DpiStrat, _zIf, "", l => b.Line(l)), ct); }
-        var ok = await Task.Run(() => AwgCore.Start(p, l => b.Line(l)), ct);
+        var ok = await Task.Run(() => AwgCore.Start(p, l => b.Line(l), S.AntiMl), ct);
         if (!ok) { b.End(false, AwgCore.LastError); return false; }
         SetStage("Жду рукопожатия…");
         for (var i = 0; i < 12 && !AwgCore.HandshakeFresh(); i++) await Task.Delay(500, ct);
@@ -873,10 +873,74 @@ public sealed class Tunnel
             ? NetHttp.ViaProxy(_probePort, _probeUser, _probePass, TimeSpan.FromSeconds(sec))
             : new HttpClient(new SocketsHttpHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(sec) };
 
+    // GOOGLE ЧЕРЕЗ IPv6 ВЫХОДА (3.9.9) — зачем, см. SingBoxConfig.Google.
+    // Режим по памяти о ноде — сразу (ядро помнит режим прошлого подъёма, тот
+    // мог быть с другой ноды); замер старше 30 мин — повторяем и переключаем
+    // на лету. Возвращает true, если для Google выход запретный и по IPv4, и
+    // по IPv6 (Gemini не ответит) — тогда выручает авто-WARP для ИИ.
+    public bool Google6On { get; private set; }
+
+    private static (string v4, string v6, long at) ParseGoogleRec(string? rec)
+    {
+        var p = (rec ?? "").Split('|');
+        return (p.ElementAtOrDefault(0) ?? "", p.ElementAtOrDefault(1) ?? "",
+            long.TryParse(p.ElementAtOrDefault(2), out var t) ? t : 0);
+    }
+
+    private async Task<bool> SetGoogleModeAsync(bool on)
+    {
+        var ok = await Box.Clash.SetModeAsync(on ? SingBoxConfig.Google6Mode : SingBoxConfig.RuleMode);
+        if (ok) Google6On = on;
+        return ok;
+    }
+
+    private async Task<bool> GoogleSixAsync()
+    {
+        var name = Active?.Name ?? "";
+        if (name.Length == 0 || !Box.Running) return false;
+        var has = S.GoogleExit.TryGetValue(name, out var rec);
+        var (k4, k6, at) = ParseGoogleRec(rec);
+        var known = S.GoogleV6Auto && has && GoogleGeo.WantGoogle6(k4, k6);
+        await SetGoogleModeAsync(known);
+        if (known) Journal.Event($"🔁 Google через IPv6 выхода «{name}» (замер: IPv4 — {(k4.Length > 0 ? k4 : "?")}, IPv6 — {k6})");
+        var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (has && now - at < 30 * 60_000L)
+            return !GoogleGeo.WantGoogle6(k4, k6) && GoogleGeo.Blocked.Contains(k4) && (k6.Length == 0 || GoogleGeo.Blocked.Contains(k6));
+        (string? v4, string? v6) g;
+        using (var http = PathClient(12)) g = await GoogleGeo.ExitAsync(http);
+        if (State != TunnelState.Connected) return false;
+        if (g.v4 == null && g.v6 == null) return false;
+        S.GoogleExit[name] = $"{g.v4}|{g.v6}|{now}";
+        while (S.GoogleExit.Count > 200) S.GoogleExit.Remove(S.GoogleExit.Keys.First());
+        S.Save();
+        var v4s = g.v4 ?? "не ответил";
+        var v6s = g.v6 ?? "нет IPv6";
+        Journal.Event($"🔎 Google видит выход «{name}»: IPv4 — {v4s}, IPv6 — {v6s}");
+        var fits = GoogleGeo.WantGoogle6(g.v4, g.v6);
+        var want = S.GoogleV6Auto && fits;
+        if (want != Google6On && await SetGoogleModeAsync(want))
+        {
+            var closed = await Box.Clash.CloseMatchingAsync(SingBoxConfig.Google);
+            var tail = closed > 0 ? $" (переоткрыл {closed} соед.)" : "";
+            if (want) Journal.Ok($"🔁 Для Google IPv4 выхода — {v4s}, а IPv6 — {g.v6}: Google, YouTube и Gemini пускаю через IPv6{tail}");
+            else Journal.Event($"↩️ Google снова через IPv4 выхода ({v4s}){tail}");
+        }
+        if (fits && !want)
+            Journal.Warn($"Для Google IPv4 выхода — {v4s}, а IPv6 — {g.v6}. Включите «Google, YouTube и Gemini через IPv6» — и Gemini с этой ноды заработает");
+        var dead = !fits && g.v4 != null && GoogleGeo.Blocked.Contains(g.v4) && (g.v6 == null || GoogleGeo.Blocked.Contains(g.v6));
+        if (dead)
+            Journal.Warn($"Для Google выход «{name}» — {v4s} по IPv4" + (g.v6 != null ? $" и {g.v6} по IPv6" : ", а IPv6 у выхода нет") +
+                ": Gemini с этой ноды не ответит, Google и YouTube покажут эту страну");
+        Notify();
+        return dead;
+    }
+
     private async Task AfterConnectAsync()
     {
         await ExitInfoAsync();
         if (State != TunnelState.Connected || S.Engine != 0 || !S.VpnOn) return;
+        var geminiDead = await GoogleSixAsync();
+        if (State != TunnelState.Connected) return;
 
         if (WarpOn && WarpAcc is { Valid: true })
         {
@@ -894,12 +958,12 @@ public sealed class Tunnel
         }
 
         if (!S.WarpAuto) return;
-        using (var http = PathClient(10))
-        {
-            var blocked = await Warp.AiBlockedAsync(http);
-            if (blocked != true) return;
-        }
-        Journal.Warn("ИИ-сервисы режут регион выхода ноды (OpenAI: unsupported_country) — включаю WARP для ИИ сам");
+        bool? blocked;
+        using (var http = PathClient(10)) blocked = await Warp.AiBlockedAsync(http);
+        if (blocked != true && !geminiDead) return;
+        Journal.Warn(blocked == true
+            ? "ИИ-сервисы режут регион выхода ноды (OpenAI: unsupported_country) — включаю WARP для ИИ сам"
+            : "Для Google выход ноды — в стране, где Gemini закрыт, и по IPv4, и по IPv6 — включаю WARP для ИИ сам");
         if (await EnsureWarpAsync())
         {
             _warpOverride = true;
@@ -1009,6 +1073,8 @@ public sealed class Tunnel
         var lastOk = true;
         var conns = 0;
         var frozen = 0;
+        long awgRxAt = Environment.TickCount64, awgTxAtRx = 0, awgRenewAt = 0;
+        var awgRenews = 0;
         _connSeen.Clear();
         while (!ct.IsCancellationRequested)
         {
@@ -1049,6 +1115,31 @@ public sealed class Tunnel
             else if (S.Engine == 1 && S.VpnOn)
             {
                 var (rx, tx, _) = AwgCore.Stats();
+                // СТОРОЖ ТИШИНЫ (3.9.9, как у Android): пакеты уходят, а в ответ
+                // ничего ≥ 8 с — фильтр задушил поток. Не ждём трёх проверок по
+                // 20 с и переподключения: ядро на новом порту — новый поток.
+                var now = Environment.TickCount64;
+                if (rx > 0 || tx > 0)
+                {
+                    if (rx != lastDown)
+                    {
+                        if (awgRenews > 0 && rx > lastDown)
+                        {
+                            Journal.Ok($"✅ Amnezia: ответы пошли после смены потока ({awgRenews}× новый порт)");
+                            awgRenews = 0;
+                        }
+                        awgRxAt = now; awgTxAtRx = tx;
+                    }
+                    else if (now - awgRxAt >= 8000 && tx - awgTxAtRx >= 1200 && now - awgRenewAt >= 15000)
+                    {
+                        awgRenewAt = now;
+                        if (AwgCore.RenewPort())
+                        {
+                            awgRenews++;
+                            Journal.Warn($"🔀 Amnezia: ушло {(tx - awgTxAtRx) / 1024} КБ, в ответ {(now - awgRxAt) / 1000} с тишины — новый поток UDP ({awgRenews})");
+                        }
+                    }
+                }
                 if (lastUp > 0 || lastDown > 0) { Up = Math.Max(0, tx - lastUp); Down = Math.Max(0, rx - lastDown); }
                 lastUp = tx; lastDown = rx;
             }
@@ -1236,6 +1327,11 @@ public sealed class Tunnel
                 if (tr != null) res.Add($"Через туннель: {tr.Value.ip} · {tr.Value.loc}{(tr.Value.warp ? " · WARP" : "")}");
                 var ai = await Warp.AiBlockedAsync(http);
                 res.Add(ai switch { true => "⚠️ OpenAI режет регион выхода — включите WARP для ИИ", false => "OpenAI регион выхода пускает ✓", _ => "OpenAI: не достучался" });
+                // У Google своя база адресов (3.9.9): Cloudflare видит Европу, а Google — Россию.
+                var gcc = await GoogleGeo.GeminiNowAsync(http);
+                res.Add(gcc == null ? "Gemini: не достучался"
+                    : GoogleGeo.Blocked.Contains(gcc) ? $"⚠️ Gemini: Google видит выход как {gcc} — Gemini не ответит"
+                    : $"Gemini: страна для Google — {gcc}" + (Google6On ? " (Google через IPv6 выхода)" : "") + " ✓");
             }
             catch (Exception e) { res.Add($"Через туннель: не узнал ({e.GetBaseException().Message})"); }
         }

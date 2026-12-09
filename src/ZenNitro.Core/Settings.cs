@@ -74,6 +74,11 @@ public sealed class Settings
     public List<string> UserDirect { get; set; } = new();
     public bool KillSwitch { get; set; }
     public bool Ipv6 { get; set; }
+    // Google, YouTube и Gemini — через IPv6 выхода, когда по IPv4 Google считает
+    // выход российским, а по IPv6 — нет (SingBoxConfig.Google6Mode).
+    public bool GoogleV6Auto { get; set; } = true;
+    // Как Google видит выход ноды: имя → «v4|v6|unixms» (пусто — не ответил / нет IPv6).
+    public Dictionary<string, string> GoogleExit { get; set; } = new();
     public bool AutoRe { get; set; } = true;
     public bool AutoSwitchNode { get; set; }
 

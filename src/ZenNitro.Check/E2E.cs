@@ -153,6 +153,16 @@ public static class E2E
                     else Console.WriteLine($"    · {name}: адрес выхода не проверяю — ipwho.is недоступен и мимо туннеля (сеть стенда)");
                     var api = await t.Box.Clash.AliveAsync();
                     Ok(api, $"{name}: Clash API отвечает (порт {t.Box.Clash.Port}, с секретом)");
+                    // Режим «Google через IPv6» (3.9.9) — на живом ядре с полным конфигом Zen:
+                    // переключается на лету и обратно, трафик после этого идёт.
+                    var on = await t.Box.Clash.SetModeAsync(SingBoxConfig.Google6Mode);
+                    var m1 = await t.Box.Clash.ModeAsync();
+                    var off = await t.Box.Clash.SetModeAsync(SingBoxConfig.RuleMode);
+                    var m2 = await t.Box.Clash.ModeAsync();
+                    var after = false;
+                    try { using var r3 = await http.GetAsync("http://cp.cloudflare.com/generate_204"); after = r3.StatusCode == HttpStatusCode.NoContent; } catch { }
+                    Ok(on && off && m1 == SingBoxConfig.Google6Mode && m2 == SingBoxConfig.RuleMode && after,
+                        $"{name}: режим ядра google6 ↔ Rule на лету (PATCH /configs: «{m1}» → «{m2}»), трафик идёт");
                 }
                 var sw = Stopwatch.StartNew();
                 await t.DisconnectAsync();

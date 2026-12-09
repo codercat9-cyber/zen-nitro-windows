@@ -17,6 +17,7 @@ using ZenNitro.Core.Parsing;
 //  6. ZEN NEURO — обучение обеих MLP-сетей;
 //  7. Hardening 3.9.5: CoreNoise, CoreAutopsy, WatchBrain (рамки и Thompson sampling).
 //  8. Шейпер: формы на конфиги Xray и sing-box (xray -test, sing-box check), ансамбль, рамки.
+//  9. Google через IPv6 выхода: страна глазами Google, решение, порядок правил, sing-box check.
 var fails = 0;
 var total = 0;
 void Ok(bool ok, string what, string detail = "")
@@ -104,6 +105,7 @@ var modes = new (string name, Action<BoxOptions> apply)[]
     ("proxy", o => { o.ProxyMode = true; }),
     ("geo+bypass+adblock", o => { o.Geo = true; o.AdBlock = true; o.BypassApps = new[] { "sberbank.exe", @"C:\App\bank.exe" }; o.RulesDir = Paths.Rules; }),
     ("lan-autopass+ipv6", o => { o.LanProxy = true; o.LanPass = ""; o.Ipv6 = true; o.Armor = false; }),
+    ("ipv6+armor", o => { o.Ipv6 = true; }),
     ("warp-ai", o => { o.Warp = warp; o.WarpAi = true; }),
     ("warp-all+stack", o => { o.Warp = warp; o.WarpAll = true; o.TunStack = "gvisor"; }),
     ("doh-name+local", o => { o.DohUrl = "https://dns.example.net/dns-query"; o.DirectDohUrl = "local"; }),
@@ -260,6 +262,17 @@ if (p != null)
 {
     var u = AwgEngine.BuildUapi(p, "203.0.113.30");
     Ok(u.Contains("header_protection_key=") && u.Contains("random_trailers=true") && u.Contains("persistent_keepalive_interval=25-35") && u.Contains("endpoint=203.0.113.30:51820"), "UAPI собран", u);
+    Ok(!u.Contains("rekey_after_time") && AwgEngine.LastMask == "", "без маскировки от ИИ — ничего лишнего");
+    var um = AwgEngine.BuildUapi(p, "203.0.113.30", antiMl: true);
+    var lines = um.Split('\n').ToList();
+    var peers = lines.IndexOf("replace_peers=true");
+    Ok(lines.IndexOf("rekey_after_time=100-150") is var ri && ri >= 0 && ri < peers &&
+       um.Contains("keepalive_timeout=8-14\n") && um.Contains("content_padding_addition=0-48\n") &&
+       um.Contains("persistent_keepalive_interval=25-35\n"), "маскировка от ИИ: ключи устройства до пиров, диапазон провайдера не тронут", um);
+    var p2 = AwgParser.ParseConf(conf.Replace("PersistentKeepalive = 25-35", "PersistentKeepalive = 25").Replace("Jmin = 40\nJmax = 70", "Jmin = 70\nJmax = 40"), "test2")!;
+    var u2 = AwgEngine.BuildUapi(p2, "203.0.113.30", antiMl: true);
+    Ok(u2.Contains("persistent_keepalive_interval=20-30\n") && u2.Contains("jmin=40\n") && u2.Contains("jmax=70\n") && AwgEngine.LastFix.Length > 0,
+       "ровный keepalive → диапазон; jmin > jmax — меняю местами", u2);
 }
 var alicePriv = Convert.FromHexString("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a");
 var basePt = new byte[32]; basePt[0] = 9;
@@ -457,6 +470,68 @@ Console.WriteLine("\n[8] Шейпер — форма пакетов (ансам�
         }
 }
 
+
+// ---------------------------------------------------------------- 9. Google через IPv6
+Console.WriteLine("\n[9] Google, YouTube и Gemini через IPv6 выхода (3.9.9)");
+{
+    Ok(GoogleGeo.LangCountry("<!doctype html><html lang=\"en-RU\"><head>") == "RU" &&
+       GoogleGeo.LangCountry("<html itemscope=\"\" itemtype=\"http://schema.org/WebPage\" lang=\"en-PL\">") == "PL" &&
+       GoogleGeo.LangCountry("<html lang=\"en\">") == null &&
+       GoogleGeo.LangCountry("<html><body>\"GWsdKe\":\"en-RU\"") == null,
+        "страна по главной Google: en-RU → RU, en-PL → PL, без региона — нет");
+    var gem = "\"v7udBe\":\"\",\"vXmutd\":\"%.@.\\\"RU\\\",\\\"ZZ\\\",\\\"WX1dqQ\\\\u003d\\\\u003d\\\"]\",\"wM456e\":false";
+    Ok(GoogleGeo.GeminiCountry(gem) == "RU", "страна по странице Gemini (vXmutd)", GoogleGeo.GeminiCountry(gem) ?? "null");
+    Ok(GoogleGeo.WantGoogle6("RU", "PL") && GoogleGeo.WantGoogle6(null, "SE") && !GoogleGeo.WantGoogle6("DE", "PL") &&
+       !GoogleGeo.WantGoogle6("RU", null) && !GoogleGeo.WantGoogle6("RU", "RU") && !GoogleGeo.WantGoogle6("BY", "CN"),
+        "решение: IPv4 RU + IPv6 PL → через IPv6; IPv4 честный / нет IPv6 / IPv6 тоже RU — нет");
+    Ok(ClashApi.MatchesSuffix("gemini.google.com", SingBoxConfig.Google) && ClashApi.MatchesSuffix("gemini.google", SingBoxConfig.Google) &&
+       !ClashApi.MatchesSuffix("notgoogle.com", SingBoxConfig.Google) && !ClashApi.MatchesSuffix("google.com.evil.ru", SingBoxConfig.Google),
+        "суффиксы как у sing-box: gemini.google.com, gemini.google — да; notgoogle.com — нет");
+    var n6 = nodes["vless-reality"];
+    BoxOptions O6(Action<BoxOptions>? f = null)
+    {
+        var o = new BoxOptions { Node = n6, ClashPort = 9095, ClashSecret = "s", ProbePort = 31000, ProbeUser = "p", ProbePass = "q",
+            ServerIp = n6.Addr, Fingerprint = "edge", UserBlock = new[] { "ads.example.com" } };
+        f?.Invoke(o);
+        return o;
+    }
+    var c6 = SingBoxConfig.Build(O6());
+    var r6 = c6.O("route")!.A("rules")!.OfType<JsonObject>().ToList();
+    int Idx(Func<JsonObject, bool> p) => r6.FindIndex(x => p(x));
+    var iRes = Idx(x => x.S("clash_mode") == SingBoxConfig.Google6Mode && x.S("action") == "resolve");
+    var iRoute = Idx(x => x.S("clash_mode") == SingBoxConfig.Google6Mode && x["outbound"] != null);
+    var iV6 = Idx(x => x["ip_version"] != null);
+    var iBlock = Idx(x => x.S("action") == "reject" && (x["domain_suffix"]?.ToJsonString() ?? "").Contains("ads.example.com"));
+    var iProbe = Idx(x => (x["domain"]?.ToJsonString() ?? "").Contains("ipv6.google.com"));
+    Ok(iBlock >= 0 && iProbe > iBlock && iRes > iProbe && iRoute > iRes && iV6 > iRoute,
+        "порядок: блок → замерные Google → resolve IPv6 → маршрут → отказ IPv6", $"блок {iBlock}, замер {iProbe}, resolve {iRes}, маршрут {iRoute}, v6 {iV6}");
+    Ok(r6[iRes].S("strategy") == "prefer_ipv6" && r6[iRes].S("network") == "tcp" && r6[iRoute].S("outbound") == SingBoxConfig.SelectorTag,
+        "resolve prefer_ipv6, только TCP на TCP-ноде (QUIC отобьётся), маршрут в proxy-sel (fail-closed)", r6[iRes].ToJsonString());
+    var d6 = c6.O("dns")!.A("rules")!.OfType<JsonObject>().ToList();
+    var iDns = d6.FindIndex(x => x.S("clash_mode") == SingBoxConfig.Google6Mode);
+    Ok(iDns >= 0 && d6[iDns].S("server") == "fakeip" && d6[iDns]["strategy"] == null &&
+       d6[iDns]["query_type"]?.ToJsonString() == "[\"A\"]" && c6.O("experimental")?["cache_file"] != null,
+        "DNS: в режиме имена Google — Fake-IP (ядро вернёт имя, resolve возьмёт IPv6; без AAAA — IPv4), не ipv6_only", d6.ElementAtOrDefault(iDns)?.ToJsonString() ?? "-");
+    var cn = SingBoxConfig.Build(O6(o => o.TunIpv6 = false));
+    Ok(cn.O("dns")!.A("rules")!.ToJsonString().Contains(SingBoxConfig.Google6Mode) && cn.O("route")!.A("rules")!.ToJsonString().Contains(SingBoxConfig.Google6Mode),
+        "без IPv6 на TUN режим тоже действует: DNS-правило и resolve на месте");
+    var cp = SingBoxConfig.Build(O6(o => o.ProxyMode = true));
+    Ok(!cp.O("dns")!.A("rules")!.ToJsonString().Contains(SingBoxConfig.Google6Mode),
+        "режим прокси: Fake-IP не раздаём (имя приходит в запросе само)");
+    var cw = SingBoxConfig.Build(O6(o => { o.Warp = warp; o.WarpAi = true; }));
+    var rw = cw.O("route")!.A("rules")!.OfType<JsonObject>().ToList();
+    var iWarp = rw.FindIndex(x => x.S("outbound") == "warp");
+    var iRes2 = rw.FindIndex(x => x.S("clash_mode") == SingBoxConfig.Google6Mode);
+    Ok(iWarp >= 0 && iWarp < iRes2, "WARP для ИИ главнее режима: Gemini — в WARP, остальной Google — по режиму", $"warp {iWarp}, режим {iRes2}");
+    var ci = SingBoxConfig.Build(O6(o => o.Ipv6 = true));
+    Ok(ci.O("dns")!.S("strategy") == "prefer_ipv4" && !ci.O("route")!.A("rules")!.OfType<JsonObject>().Any(x => x["ip_version"] != null),
+        "переключатель IPv6 действует и под бронёй");
+    if (hasBox)
+    {
+        var (okBox, outBox) = SingBoxEngine.Check(c6.ToJsonString(J.Pretty));
+        Ok(okBox, "конфиг с режимом google6 × sing-box check", outBox);
+    }
+}
 Console.WriteLine($"\nИтого: {total - fails} из {total} прошли" + (fails > 0 ? $", провалов: {fails}" : ""));
 return fails == 0 ? 0 : 1;
 
