@@ -25,20 +25,56 @@ public sealed class AwgEngine : ProcEngine
     private static string PipeName => @"ProtectedPrefix\Administrators\AmneziaWG\" + Physical.AwgName;
 
     // ------------------------------------------------------------ UAPI
-    public static string BuildUapi(AwgProfile p, string? resolvedHost)
+    // Что добавила маскировка от ИИ в последний конфиг (для журнала) и что
+    // пришлось поправить в конфиге провайдера.
+    public static string LastMask { get; private set; } = "";
+    public static string LastFix { get; private set; } = "";
+
+    // МАСКИРОВКА ОТ ИИ ДЛЯ AWG 3 (3.9.9, как у Android) — только то, что ядро
+    // v3.1 делает само, без сервера: keepalive диапазоном вместо ровного пульса,
+    // пересогласование ключей в случайный момент 100–150 с, ответный keepalive
+    // 8–14 с, добивка 0–48 Б внутри шифра (любой сервер отрезает её по длине
+    // IP-пакета). Что задал провайдер — не трогаем.
+    public static List<(string k, string v)> AntiMlExtras(AwgProfile p)
     {
+        var m = new List<(string, string)>();
+        if (!p.Junk.ContainsKey("rekeyaftertime")) m.Add(("rekey_after_time", "100-150"));
+        if (!p.Junk.ContainsKey("keepalivetimeout")) m.Add(("keepalive_timeout", "8-14"));
+        if (!p.Junk.ContainsKey("contentpaddingaddition")) m.Add(("content_padding_addition", "0-48"));
+        return m;
+    }
+
+    public static string BuildUapi(AwgProfile p, string? resolvedHost, bool antiMl = false)
+    {
+        LastMask = ""; LastFix = "";
+        var mask = antiMl ? AntiMlExtras(p) : new List<(string k, string v)>();
         var sb = new StringBuilder();
         sb.Append("private_key=").Append(B64.ToHex(p.PrivateKey)).Append('\n');
         sb.Append("listen_port=").Append(p.ListenPort).Append('\n');
-        foreach (var (k, v) in p.Junk)
+        // jmin > jmax: ядро v3.1.20261116 такой конфиг отвергает целиком —
+        // меняем местами, смысл тот же (как у Android).
+        int? jmin = p.Junk.TryGetValue("jmin", out var a) && int.TryParse(a.Trim(), out var ai) ? ai : null;
+        int? jmax = p.Junk.TryGetValue("jmax", out var b) && int.TryParse(b.Trim(), out var bi) ? bi : null;
+        var swap = jmin != null && jmax != null && jmin > jmax;
+        if (swap) LastFix = $"jmin {jmin} > jmax {jmax} — поменял местами (новое ядро иначе не примет конфиг)";
+        foreach (var (k, v0) in p.Junk)
+        {
+            var v = swap && k == "jmin" ? jmax.ToString()! : swap && k == "jmax" ? jmin.ToString()! : v0;
             if (UapiLine(k, v) is { } line) sb.Append(line).Append('\n');
+        }
+        foreach (var (k, v) in mask) sb.Append(k).Append('=').Append(v).Append('\n');
         sb.Append("replace_peers=true\n");
         if (p.PeerPublicKey.Length > 0) sb.Append("public_key=").Append(B64.ToHex(p.PeerPublicKey)).Append('\n');
         if (p.PresharedKey.Length > 0) sb.Append("preshared_key=").Append(B64.ToHex(p.PresharedKey)).Append('\n');
         var host = resolvedHost ?? p.EndpointHost;
         sb.Append("endpoint=").Append(host.Contains(':') ? $"[{host}]:{p.EndpointPort}" : $"{host}:{p.EndpointPort}").Append('\n');
-        var ka = p.KeepaliveRange.Length > 0 ? p.KeepaliveRange : p.Keepalive > 0 ? p.Keepalive.ToString() : "";
+        var ka = p.KeepaliveRange.Length > 0 ? p.KeepaliveRange
+               : mask.Count > 0 && p.Keepalive >= 10 ? $"{p.Keepalive - 5}-{p.Keepalive + 5}"
+               : p.Keepalive > 0 ? p.Keepalive.ToString() : "";
         if (ka.Length > 0) sb.Append("persistent_keepalive_interval=").Append(ka).Append('\n');
+        if (mask.Count > 0)
+            LastMask = string.Join(", ", mask.Select(x => $"{x.k}={x.v}")) +
+                (p.KeepaliveRange.Length == 0 && p.Keepalive >= 10 ? $", keepalive {ka}" : "");
         sb.Append("replace_allowed_ips=true\n");
         foreach (var ip in p.AllowedIps) sb.Append("allowed_ip=").Append(ip).Append('\n');
         return sb.ToString();
@@ -147,7 +183,7 @@ public sealed class AwgEngine : ProcEngine
     // поднимает интерфейс zenawg0 от имени пользователя; адреса, маршруты (как
     // wg-quick: таблица 51820 + «not fwmark») и DNS ставит корневой помощник.
     // Собственные пакеты AWG — с меткой: мимо туннеля и сквозь kill switch.
-    private bool StartLinux(AwgProfile p, Action<string> onLog)
+    private bool StartLinux(AwgProfile p, Action<string> onLog, bool antiMl)
     {
         var reaped = ReapByName("amneziawg-go");
         if (reaped > 0) onLog($"♻️ Погасил брошенный amneziawg-go ({reaped})");
@@ -182,7 +218,9 @@ public sealed class AwgEngine : ProcEngine
         }
         if (!ok) { LastError = "UAPI amneziawg-go не ответил"; return false; }
 
-        var resp = Ipc("set=1\n" + $"fwmark={Config.SingBoxConfig.LinuxMark}\n" + BuildUapi(p, _endpointIp) + "\n");
+        var resp = Ipc("set=1\n" + $"fwmark={Config.SingBoxConfig.LinuxMark}\n" + BuildUapi(p, _endpointIp, antiMl) + "\n");
+        if (LastFix.Length > 0) onLog($"🔧 Конфиг Amnezia: {LastFix}");
+        if (LastMask.Length > 0) onLog($"🛡 Маскировка от ИИ (AWG 3, только наша сторона): {LastMask}");
         if (!resp.Contains("errno=0")) { LastError = "ядро отвергло конфиг: " + resp.Trim().Replace("\n", " "); return false; }
 
         var addrs = string.Join(",", p.Addresses.Where(a => a.Length > 0));
@@ -197,10 +235,10 @@ public sealed class AwgEngine : ProcEngine
         return true;
     }
 
-    public bool Start(AwgProfile p, Action<string> onLog)
+    public bool Start(AwgProfile p, Action<string> onLog, bool antiMl = false)
     {
         Stop();
-        if (!OperatingSystem.IsWindows()) return StartLinux(p, onLog);
+        if (!OperatingSystem.IsWindows()) return StartLinux(p, onLog, antiMl);
         var reaped = ReapByName("amneziawg-go.exe");
         if (reaped > 0) onLog($"♻️ Погасил брошенный amneziawg-go ({reaped})");
         if (!File.Exists(Paths.Awg)) { LastError = "нет cores\\amneziawg-go.exe"; return false; }
@@ -233,7 +271,9 @@ public sealed class AwgEngine : ProcEngine
         }
         if (!ok) { LastError = "UAPI amneziawg-go не ответил"; return false; }
 
-        var resp = Ipc("set=1\n" + BuildUapi(p, _endpointIp) + "\n");
+        var resp = Ipc("set=1\n" + BuildUapi(p, _endpointIp, antiMl) + "\n");
+        if (LastFix.Length > 0) onLog($"🔧 Конфиг Amnezia: {LastFix}");
+        if (LastMask.Length > 0) onLog($"🛡 Маскировка от ИИ (AWG 3, только наша сторона): {LastMask}");
         if (!resp.Contains("errno=0")) { LastError = "ядро отвергло конфиг: " + resp.Trim().Replace("\n", " "); return false; }
 
         var tun = Physical.FindByName(Physical.AwgName);
@@ -286,6 +326,17 @@ public sealed class AwgEngine : ProcEngine
 
         onLog($"🔐 AWG ({p.Badge()}) поднят: адаптер {Physical.AwgName} #{tunIdx}, сервер {_endpointIp}:{p.EndpointPort}");
         return true;
+    }
+
+    // НОВЫЙ ПОТОК UDP (3.9.9, как у Android). Фильтры операторов душат долгий
+    // UDP-поток к одному адресу: пакеты уходят, в ответ тишина. Ядро на новом
+    // исходящем порту — для фильтра это новый поток, а сеанс WireGuard тот же
+    // (ключи, адреса, TUN не трогаем). listen_port=0 — ядро само возьмёт
+    // свободный; метка fwmark на Linux переносится на новый сокет.
+    public bool RenewPort()
+    {
+        try { return Ipc("set=1\nlisten_port=0\n\n", 2000).Contains("errno=0"); }
+        catch { return false; }
     }
 
     // Рукопожатие было за последние 3 минуты — канал жив.

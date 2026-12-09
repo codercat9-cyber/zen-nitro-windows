@@ -552,7 +552,6 @@ public partial class MainWindow
         sp.Children.Add(Ui.Toggle("Рвать трафик, если туннель упал — nftables: наружу только ядра, LAN и DHCP", S.KillSwitch, v => { S.KillSwitch = v; Save(); }));
         if (T.Blocked)
             sp.Children.Add(Ui.Row(Ui.Btn("🔓 СНЯТЬ БЛОК ТРАФИКА СЕЙЧАС", () => { T.ReleaseKillSwitch(); BuildSettings(); RefreshHome(); })));
-        sp.Children.Add(Ui.Toggle("Только IPv4 → IPv6 — разрешить IPv6 (под бронёй всё равно выключен)", S.Ipv6, v => { S.Ipv6 = v; Save(true, "IPv6"); }));
         sp.Children.Add(Ui.Toggle("Авто-реконнект при обрыве", S.AutoRe, v => { S.AutoRe = v; Save(); }));
         sp.Children.Add(Ui.Toggle("Сам переходить на другую ноду, если выбранная не встаёт — по вашему порядку, нейросеть ноды не трогает", S.AutoSwitchNode, v => { S.AutoSwitchNode = v; Save(); }));
         sp.Children.Add(Ui.Hint("Fail-closed: при переподъёме и смене ноды блок nftables ставится ДО остановки старого ядра (без kill switch держится не дольше 90 с), а новый sing-box стартует с selector=block и открывается только после проверки канала. Пропускаются: ядра (метка 0x5a4e), сама программа (её scope), системные службы, root, LAN и DHCP."));
@@ -608,6 +607,8 @@ public partial class MainWindow
         Ui.Toggle("Mux — восемь потоков в одном соединении (не для XHTTP и Vision)", S.MuxOn, v => { S.MuxOn = v; Save(true, "mux"); }),
         Ui.Toggle("Нарезка TLS-приветствия (finalmask.tcp) — Xray режет ClientHello на куски", S.FragOn, v => { S.FragOn = v; Save(true, "нарезка"); }),
         Ui.Toggle("Блокировать QUIC на TCP-нодах — YouTube сразу уходит на обычный HTTPS", S.BlockQuic, v => { S.BlockQuic = v; Save(true, "QUIC"); }),
+        Ui.Toggle("IPv6 через туннель — сайты с IPv6-адресом идут и по нему (нужен IPv6 у выхода ноды). Выкл. — только IPv4, IPv6 отбивается сразу (так и под бронёй)", S.Ipv6, v => { S.Ipv6 = v; Save(true, "IPv6"); }),
+        Ui.Toggle("Google, YouTube и Gemini через IPv6 выхода — если по IPv4 Google считает выход российским, а по IPv6 нет. Zen меряет сам после подключения (строка 🔎 в журнале) и переключает на лету", S.GoogleV6Auto, v => { S.GoogleV6Auto = v; Save(true, "Google через IPv6"); }),
         Ui.Toggle("Разбор ошибок ядра по байтам (CoreAutopsy) — SYN, контроль ya.ru, hex-дамп TLS/SOCKS5", S.AutopsyOn, v => { S.AutopsyOn = v; CoreAutopsy.Enabled = v; Save(); }),
         Ui.Toggle("Мозг сторожа (WatchBrain) — Thompson sampling, когда ZEN NEURO выключена (ноду не меняет)", S.SmartWatch, v => { S.SmartWatch = v; Save(); }),
         Ui.Choice("Отпечаток TLS", new[] { ("light", "Лёгкий (edge / hellochrome_120)"), ("ios", "iOS"), ("chrome", "Chrome (тяжёлый)"), ("firefox", "Firefox") }, S.TlsFpChoice, v => { S.TlsFpChoice = v; Save(true, "отпечаток"); }),

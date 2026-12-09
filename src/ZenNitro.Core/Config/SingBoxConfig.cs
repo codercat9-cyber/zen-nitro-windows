@@ -85,6 +85,24 @@ public static class SingBoxConfig
         ".local", ".lan", ".home.arpa", ".internal", ".localdomain"
     };
 
+    // GOOGLE ЧЕРЕЗ IPv6 ВЫХОДА (3.9.9, порт Android ConfigBuilder.GOOGLE).
+    // 08.12.2026: Gemini молчал на «ноде для нейросетей» — Google видел ровно
+    // её выход, но в СВОЕЙ базе считал IPv4 российским (ipv4.google.com →
+    // lang="en-RU"), а IPv6 того же сервера — Польшей ("en-PL"). Броня IPv6
+    // резала. Режим ядра Google6Mode (clash_mode): имена Google ядро само
+    // разрешает в IPv6 и отдаёт ноде адрес — сервер выходит к Google по IPv6.
+    // Включается на лету (ClashApi.SetModeAsync) по замеру GoogleGeo.
+    public const string Google6Mode = "google6";
+    public const string RuleMode = "Rule";
+    public static readonly string[] Google =
+    {
+        "google.com", "googleapis.com", "gstatic.com", "googleusercontent.com", "ggpht.com",
+        "gvt1.com", "gvt2.com", "gvt3.com", "google", "googlevideo.com",
+        "youtube.com", "ytimg.com", "youtu.be", "youtube-nocookie.com", "withgoogle.com"
+    };
+    // Замерные адреса Google (только IPv4 / только IPv6) — режим их не трогает.
+    public static readonly string[] GoogleProbe = { "ipv4.google.com", "ipv6.google.com" };
+
     public static readonly HashSet<string> HeavyFp = new() { "chrome", "firefox", "safari", "random", "randomized", "" };
 
     private static readonly Regex CidrRe = new(@"^[0-9a-fA-F:.]+(/[0-9]{1,3})?$", RegexOptions.Compiled);
@@ -162,7 +180,9 @@ public static class SingBoxConfig
     public static JsonObject Build(BoxOptions o)
     {
         var n = o.Node;
-        var ds = o.Ipv6 && !o.Armor ? "prefer_ipv4" : "ipv4_only";
+        // Переключатель IPv6 действует и под бронёй (по умолчанию он выключен):
+        // раньше броня его молча гасила — «куда делись переключатели IPv6».
+        var ds = o.Ipv6 ? "prefer_ipv4" : "ipv4_only";
         var useVpn = n != null;
         var warpOn = useVpn && o.Warp is { Valid: true } && (o.WarpAll || o.WarpAi);
         var realTarget = warpOn && o.WarpAll ? "warp" : (useVpn ? "proxy" : "direct");
@@ -232,20 +252,42 @@ public static class SingBoxConfig
             if (procPaths.Count > 0) rules.Add(new JsonObject { ["process_path"] = J.Arr(procPaths), ["outbound"] = "direct" });
         }
 
+        // Свой «Блок» — до всего, даже до Google через IPv6: запрещённое не
+        // открывается ни в каком режиме.
+        if (uBlockDom.Count > 0)
+            rules.Add(new JsonObject { ["domain_suffix"] = J.Arr(uBlockDom), ["action"] = "reject" });
+        if (useVpn)
+        {
+            // ИИ через WARP (выбор человека или авто-WARP) — главнее Google через
+            // IPv6: Gemini тогда идёт в WARP, остальной Google — по режиму.
+            if (warpOn && o.WarpAi && !o.WarpAll)
+                rules.Add(new JsonObject { ["domain_suffix"] = J.Arr(Net.Warp.AiDomains), ["outbound"] = "warp" });
+            // Google через IPv6 выхода (режим Google6Mode) — ДО отказа IPv6:
+            // приложение с одними AAAA идёт по IPv6, его нельзя отбить. QUIC на
+            // TCP-ноде не берём — отобьётся ниже, и Google пойдёт по TCP.
+            rules.Add(new JsonObject { ["domain"] = J.Arr(GoogleProbe), ["outbound"] = finalTag });
+            JsonObject G()
+            {
+                var g = new JsonObject { ["clash_mode"] = Google6Mode, ["domain_suffix"] = J.Arr(Google) };
+                if (o.BlockQuic && !n!.Quic()) g["network"] = "tcp";
+                return g;
+            }
+            var res = G(); res["action"] = "resolve"; res["server"] = "remote-dns"; res["strategy"] = "prefer_ipv6";
+            rules.Add(res);
+            var go = G(); go["outbound"] = finalTag;
+            rules.Add(go);
+        }
+
         if (ds == "ipv4_only")
             rules.Add(new JsonObject { ["ip_version"] = 6, ["action"] = "reject" });
 
         // --- ДОМЕННЫЕ ПРАВИЛА (строго выше всех ip_cidr / geoip) ---
-        if (uBlockDom.Count > 0)
-            rules.Add(new JsonObject { ["domain_suffix"] = J.Arr(uBlockDom), ["action"] = "reject" });
         if (useVpn && uProxyDom.Count > 0)
             rules.Add(new JsonObject { ["domain_suffix"] = J.Arr(uProxyDom), ["outbound"] = finalTag });
         if (uDirectDom.Count > 0)
             rules.Add(new JsonObject { ["domain_suffix"] = J.Arr(uDirectDom), ["outbound"] = "direct" });
         if (o.Geo)
             rules.Add(new JsonObject { ["domain_suffix"] = J.Arr(Ru), ["outbound"] = "direct" });
-        if (warpOn && o.WarpAi && !o.WarpAll)
-            rules.Add(new JsonObject { ["domain_suffix"] = J.Arr(Net.Warp.AiDomains), ["outbound"] = "warp" });
 
         var ruleSet = new JsonArray();
         var haveSets = new HashSet<string>();
@@ -320,6 +362,18 @@ public static class SingBoxConfig
         var tunDns = useVpn && !o.ProxyMode;
         if (tunDns)
         {
+            // Google через IPv6 выхода (режим Google6Mode): на имена Google
+            // программе — подставной IPv4 (Fake-IP, при любом выборе человека).
+            // Ядро по нему узнаёт ИМЯ, и правило resolve в маршруте берёт IPv6
+            // выхода, а у кого его нет — IPv4. Так режим работает и без IPv6 на
+            // TUN. 09.12.2026: вариант «только AAAA» оставлял без адреса имена
+            // без IPv6 (gemini.google, ipv4.google.com), а программа с настоящим
+            // IPv4 шла мимо режима — resolve работает только с именем.
+            dnsRules.Add(new JsonObject
+            {
+                ["clash_mode"] = Google6Mode, ["domain_suffix"] = J.Arr(Google),
+                ["query_type"] = J.Arr(new[] { "A" }), ["server"] = "fakeip", ["rewrite_ttl"] = 1
+            });
             // Split-DNS (спец. п. 2.4): локальные/домашние домены всегда системному резолверу.
             dnsRules.Add(new JsonObject { ["domain_suffix"] = J.Arr(LocalDomains), ["server"] = Sys });
             if (o.FakeIp)
