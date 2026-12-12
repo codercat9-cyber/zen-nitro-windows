@@ -32,6 +32,18 @@ namespace ZenNitro.Core.Neuro;
 // ============================================================================
 public static class Shaper
 {
+    // Нижняя граница смены UDP-потока Hysteria2: Xray (finalmask/udphop,
+    // «interval must be at least 5») и sing-box (hysteria/hop.go, «hop interval
+    // must be at least 5 seconds») меньше 5 с не принимают.
+    public const int HopMin = 5;
+
+    // Интервал для udphop — с полом и для форм, сохранённых до этой правки.
+    public static string HopRange(Shape s)
+    {
+        var lo = Math.Max(HopMin, s.HLo);
+        return $"{lo}-{Math.Max(lo, s.HHi)}";
+    }
+
     // ---------------------------------------------------------------- форма
     public sealed record Shape(string Fp, int Frag, int FLo, int FHi, int DLo, int DHi, int Reroll, bool Mux, int Xmux, int HLo, int HHi)
     {
@@ -168,7 +180,10 @@ public static class Shaper
             if (sp.Xmux && r.NextDouble() < 0.35) { s = s with { Xmux = r.Next(4) }; changed = true; }
             if (sp.Hop && r.NextDouble() < 0.7)
             {
-                var lo = LnRange(s.HLo, r, 0.5, 3, 90);
+                // Не меньше 5 с: Xray (udphop) и sing-box (hop_interval) меньше не
+                // принимают — конфиг не грузится или не звонит ни одно соединение
+                // (Android 09.12.2026: шейпер выбрал 3–6 с, Hysteria2 не встала до вечера).
+                var lo = LnRange(s.HLo, r, 0.5, HopMin, 90);
                 var span = LnRange(s.HHi - s.HLo + 1, r, 0.5, 1, 60) - 1;
                 s = s with { HLo = lo, HHi = lo + span }; changed = true;
             }
@@ -368,7 +383,7 @@ public static class Shaper
         if (sp.Xmux && st.O("xhttpSettings") is { } x && s.Xmux > 0) x["xmux"] = XmuxSet[s.Xmux]!.DeepClone();
         if (sp.Hop)
             foreach (var m in st.O("finalmask")?.A("udp")?.OfType<JsonObject>() ?? Enumerable.Empty<JsonObject>())
-                if (m.S("type") == "udphop" && m.O("settings") is { } hs) hs["interval"] = $"{s.HLo}-{s.HHi}";
+                if (m.S("type") == "udphop" && m.O("settings") is { } hs) hs["interval"] = HopRange(s);
     }
 
     // На конфиг sing-box (выход proxy — сама нода, без Xray).
@@ -384,8 +399,9 @@ public static class Shaper
         }
         if (sp.Hop && o.S("type") == "hysteria2")
         {
-            o["hop_interval"] = $"{s.HLo}s";
-            o["hop_interval_max"] = $"{Math.Max(s.HLo, s.HHi)}s";
+            var lo = Math.Max(HopMin, s.HLo);
+            o["hop_interval"] = $"{lo}s";
+            o["hop_interval_max"] = $"{Math.Max(lo, s.HHi)}s";
         }
     }
 

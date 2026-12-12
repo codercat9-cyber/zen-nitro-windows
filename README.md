@@ -1,7 +1,15 @@
 # ZEN NITRO для Windows
 
-Антицензурный VPN-клиент, порт Android-версии 3.9.5, доведённый до 3.9.9 (Google и Gemini через IPv6 выхода, шейпер формы пакетов на нейросети, кольчуга против резки UDP, нейросеть без смены нод) ([codercat9-cyber/zen-nitro](https://github.com/codercat9-cyber/zen-nitro)) на C# / .NET 9 / WPF с доработками по спецификации `client_hardening_spec.md`.
+Антицензурный VPN-клиент, порт Android-версии 3.9.5, доведённый до 3.9.10 (Google и Gemini через IPv6 выхода, шейпер формы пакетов на нейросети, кольчуга против резки UDP, нейросеть без смены нод) ([codercat9-cyber/zen-nitro](https://github.com/codercat9-cyber/zen-nitro)) на C# / .NET 9 / WPF с доработками по спецификации `client_hardening_spec.md`.
 Интерфейс — по слепку `docs/ДИЗАЙН-И-ИНТЕРФЕЙС.md`, логика — 1-в-1 с Kotlin: подписки, каскад отката, fail-closed, броня 3.9.5, белые списки, режим через телефон, самопроверка `audit`, журнал и терминал.
+
+## Установка Windows x64
+
+1. Скачайте `ZenNitro-Windows-3.9.10.zip` из [релизов](../../releases) и распакуйте целиком.
+2. Установите .NET 9 Desktop Runtime x64 и запустите `ZenNitro.exe`.
+3. При обновлении закройте клиент и перенесите папку `data` из старой установки в новую.
+
+В 3.9.10 исправлено подключение Hysteria2 при смене UDP-порта. Шейпер соблюдает минимум 5 секунд для Xray и sing-box, в том числе для ранее сохранённых настроек.
 
 ## Раскладка
 
@@ -9,10 +17,9 @@
 ZEN NITRO\
   ZenNitro.exe              клиент (single-file, нужен .NET 9 Desktop Runtime)
   cores\                    ядра
-    sing-box.exe            1.14.4 — TUN, маршрутизация, DNS, Clash API
-    libcronet.dll           из комплекта sing-box
+    sing-box.exe            1.14.6 — TUN, маршрутизация, DNS, Clash API
     xray.exe                26.11.9 — XHTTP, mKCP, VLESS Encryption, Finalmask, группы провайдера
-    amneziawg-go.exe        v3.1.20260828 — WireGuard / AWG 1.0–3 (собран из исходников)
+    amneziawg-go.exe        v3.1.20261116 — WireGuard / AWG 1.0–3 (собран из исходников)
     wintun.dll              драйвер TUN (подпись WireGuard LLC)
     zapret2\                DPI-щит: winws2 + WinDivert + Lua-стратегии (v1.0.8)
     licenses\               лицензии всех ядер

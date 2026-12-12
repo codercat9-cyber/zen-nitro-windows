@@ -16,7 +16,7 @@ namespace ZenNitro.Core;
 // не ноды, а надпись на полке.
 public static class Subscriptions
 {
-    public static string Version = "3.9.9";
+    public static string Version = "3.9.10";
     // Имя системы для журнала, терминала и заголовков подписки.
     public static string Os => OperatingSystem.IsWindows() ? "Windows" : "Linux";
 

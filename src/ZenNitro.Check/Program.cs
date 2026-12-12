@@ -428,6 +428,8 @@ Console.WriteLine("\n[8] Шейпер — форма пакетов (ансам�
 
     // Формы на настоящие конфиги: Xray и sing-box должны их принять.
     var forms = new List<Shaper.Shape> { b0, odd, b0 with { Frag = 0, Reroll = 0 }, b0 with { Frag = 1, FLo = 1, FHi = 5, DLo = 1, DHi = 3, Xmux = 1 }, b0 with { Xmux = 2, HLo = 25, HHi = 50 } };
+    forms.Add(b0 with { HLo = 3, HHi = 6 }); // Сохранённая форма из предыдущих сборок.
+    forms.Add(b0 with { HLo = 3, HHi = 4 });
     var rm = new Random(11);
     for (var i = 0; i < 6; i++) forms.Add(Shaper.Mutate(forms[rm.Next(forms.Count)], spW, rm));
     if (File.Exists(Paths.Xray))
