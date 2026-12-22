@@ -76,3 +76,5 @@ dotnet run --project src\ZenNitro.Check -c Release -- e2e "C:\Users\KOT\Desktop\
 
 Права администратора нужны всегда (TUN, WinDivert, WFP) — exe просит их сам.
 Чужой VPN с TUN (Karing и т. п.) перед подключением выключать: два TUN дерутся за маршруты, клиент предупредит в журнале.
+
+**Соавтор документации** — OpenAI Codex (Санче).
