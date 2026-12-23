@@ -1,8 +1,8 @@
 ﻿# Сборка ZEN NITRO для Windows в корень папки (рядом с cores\ и rules\).
-#   .\tools\publish.ps1                 — один ZenNitro.exe, нужен .NET 9 Desktop Runtime
-#   .\tools\publish.ps1 -SelfContained  — со своим рантаймом (папка runtime не нужна, exe ~70 МБ)
+#   .\tools\publish.ps1                 — один ZenNitro.exe со своим .NET 9 рантаймом (работает на любой Windows x64)
+#   .\tools\publish.ps1 -NoSelfContained — компактный exe (нужен установленный .NET 9 Desktop Runtime)
 #   .\tools\publish.ps1 -Check          — после сборки прогнать матрицу конфигов
-param([switch]$SelfContained, [switch]$Check)
+param([switch]$NoSelfContained, [switch]$Check)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $src = Join-Path $root 'src'
@@ -10,9 +10,9 @@ $out = Join-Path $root 'build\publish'
 
 Get-Process ZenNitro -ErrorAction SilentlyContinue | ForEach-Object { throw "ZEN NITRO запущен (PID $($_.Id)) — закройте его перед сборкой" }
 
-$sc = if ($SelfContained) { 'true' } else { 'false' }
+$sc = if ($NoSelfContained) { 'false' } else { 'true' }
 dotnet publish "$src\ZenNitro.App\ZenNitro.App.csproj" -c Release -r win-x64 --self-contained $sc `
-    -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=false -p:EnableCompressionInSingleFile=false `
+    -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true `
     -p:DebugType=none -p:GenerateDocumentationFile=false -o $out -nologo
 if ($LASTEXITCODE -ne 0) { throw "publish упал ($LASTEXITCODE)" }
 

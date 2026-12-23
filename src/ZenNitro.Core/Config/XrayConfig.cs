@@ -167,9 +167,11 @@ public static class XrayConfig
         if (n.Fm.Length > 0 && J.ParseObj(n.Fm) is { } fm) stream["finalmask"] = fm;
 
         // Нарезка ClientHello через streamSettings.finalmask.tcp (вместо deprecated
-        // freedom fragment). С AntiMl Reality идёт целым приветствием (имя чужое).
+        // freedom fragment). С AntiMl лёгкий Reality идёт целым приветствием, но
+        // тяжёлый PQ-Chrome (useFp из Heavy) обязательно режем на 100–200 Б.
+        var heavyReality = n.Pbk.Length > 0 && LightHello.Heavy(useFp, reality: true);
         var needFrag = o.Armor && !n.WlLike() && o.FragOn && network != "kcp" &&
-                       n.Security != "none" && !(o.AntiMl && n.Pbk.Length > 0);
+                       n.Security != "none" && (!(o.AntiMl && n.Pbk.Length > 0) || heavyReality);
         if (needFrag) AddFragmentFinalmask(stream);
 
         var user = new JsonObject { ["id"] = n.Uuid, ["encryption"] = n.Encryption.Length > 0 ? n.Encryption : "none" };
@@ -275,7 +277,7 @@ public static class XrayConfig
         {
             ["tag"] = "socks-in", ["listen"] = "127.0.0.1", ["port"] = o.SocksPort, ["protocol"] = "socks",
             ["settings"] = settings,
-            ["sniffing"] = new JsonObject { ["enabled"] = true, ["destOverride"] = J.Arr(new[] { "http", "tls", "quic" }) }
+            ["sniffing"] = new JsonObject { ["enabled"] = true, ["destOverride"] = J.Arr(new[] { "http", "tls", "quic" }), ["routeOnly"] = true }
         };
     }
 
@@ -349,7 +351,8 @@ public static class XrayConfig
             var so = st.O("sockopt");
             if (so == null) { so = new JsonObject(); st["sockopt"] = so; }
             if (o.Reroll && !so.ContainsKey("tcpUserTimeout")) so["tcpUserTimeout"] = RerollMs;
-            if (o.FragOn && !(o.AntiMl && sec == "reality") && so.S("dialerProxy").Length == 0)
+            var heavyReal = sec == "reality" && LightHello.Heavy(st.O("realitySettings")?.S("fingerprint") ?? "", reality: true);
+            if (o.FragOn && (!(o.AntiMl && sec == "reality") || heavyReal) && so.S("dialerProxy").Length == 0)
                 AddFragmentFinalmask(st);
         }
     }

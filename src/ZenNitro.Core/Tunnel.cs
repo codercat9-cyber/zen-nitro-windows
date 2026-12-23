@@ -108,6 +108,23 @@ public sealed class Tunnel
         var foreign = Physical.ForeignVpn();
         if (foreign.Count > 0)
             Journal.Warn($"Работает чужой VPN-адаптер: {string.Join(", ", foreign)} — выключите его перед подключением, иначе два TUN подерутся за маршруты (кнопка «Выбить чужих VPN» в настройках)");
+        // Handover как в INCY: при смене сети сбрасываем кэш DNS и висящие соединения, НЕ рвя TUN.
+        try { System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged += OnNetworkChanged; } catch { }
+    }
+
+    private long _lastHandoverMs;
+    private void OnNetworkChanged(object? sender, EventArgs e)
+    {
+        if (State != TunnelState.Connected || !Box.Running || S.Engine != 0) return;
+        var now = Environment.TickCount64;
+        if (now - _lastHandoverMs < 3000) return;
+        _lastHandoverMs = now;
+        Resolver.Flush();
+        _ = Task.Run(async () =>
+        {
+            if (await Box.Clash.CloseAllConnectionsAsync())
+                Journal.Event("♻️ Сеть сменилась — сбросил соединения и кэш DNS, TUN оставил жить");
+        });
     }
 
     private int KeepEnvPort => S.Compat3067 && S.ProxyEnv ? 3067 : 0;
@@ -897,8 +914,11 @@ public sealed class Tunnel
     private async Task<bool> GoogleSixAsync()
     {
         var name = Active?.Name ?? "";
-        if (name.Length == 0 || !Box.Running) return false;
-        var has = S.GoogleExit.TryGetValue(name, out var rec);
+        var key = Active != null ? $"{Active.Addr}:{Active.Port}" : "";
+        if (key.Length == 0 || !Box.Running) return false;
+        // Ключ кэша — addr:port (а не имя ноды): при смене сервера под тем же именем
+        // (напр. «AI🤖» у Сириуса) старый RU-вердикт не должен перебивать новый выход.
+        var has = S.GoogleExit.TryGetValue(key, out var rec);
         var (k4, k6, at) = ParseGoogleRec(rec);
         var known = S.GoogleV6Auto && has && GoogleGeo.WantGoogle6(k4, k6);
         await SetGoogleModeAsync(known);
@@ -910,7 +930,7 @@ public sealed class Tunnel
         using (var http = PathClient(12)) g = await GoogleGeo.ExitAsync(http);
         if (State != TunnelState.Connected) return false;
         if (g.v4 == null && g.v6 == null) return false;
-        S.GoogleExit[name] = $"{g.v4}|{g.v6}|{now}";
+        S.GoogleExit[key] = $"{g.v4}|{g.v6}|{now}";
         while (S.GoogleExit.Count > 200) S.GoogleExit.Remove(S.GoogleExit.Keys.First());
         S.Save();
         var v4s = g.v4 ?? "не ответил";

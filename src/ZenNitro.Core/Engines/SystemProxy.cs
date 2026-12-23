@@ -101,9 +101,9 @@ public static class SystemProxy
             if (s.server.Length > 0) k.SetValue("ProxyServer", s.server); else k.DeleteValue("ProxyServer", false);
             if (s.bypass.Length > 0) k.SetValue("ProxyOverride", s.bypass); else k.DeleteValue("ProxyOverride", false);
         }
-        // Переменные снимаем, только если там всё ещё наше значение — чужие не
-        // трогаем. Связку на 3067 оставляем: она постоянная, как была с Karing.
-        if (_envValue.Length > 0 && _envValue != CompatUrl) ClearEnv(_envValue);
+        // Всегда снимаем переменные, если их ставили МЫ (в т.ч. CompatUrl :3067 —
+        // иначе после закрытия программы браузеры/IDE/CLI остаются без интернета).
+        if (_envValue.Length > 0) ClearEnv(_envValue);
         _saved = null;
         Active = false;
         Refresh();

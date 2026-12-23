@@ -94,9 +94,10 @@ public sealed class Settings
     public string ShaperMode { get; set; } = "auto";    // шейпер формы пакетов (Neuro/Shaper): off | advise | auto
     public List<string> PqNodes { get; set; } = new();  // ноды (адрес:порт), чей сервер REALITY требует постквантовое приветствие
 
-    // Совместимость (из боевой сборки Жмини)
-    public bool Compat3067 { get; set; } = true;        // вход 127.0.0.1:3067 для программ, настроенных под Karing
-    public bool ProxyEnv { get; set; } = true;          // HTTP_PROXY/HTTPS_PROXY/ALL_PROXY для консоли и IDE
+    // Совместимость с Karing/Antigravity — ВЫКЛ по умолчанию: включённый 3067 +
+    // ProxyEnv ломали интернет после закрытия приложения на обычных ПК.
+    public bool Compat3067 { get; set; }
+    public bool ProxyEnv { get; set; }
 
     // Внешний вид
     public string ThemeId { get; set; } = "neon";
@@ -129,7 +130,12 @@ public sealed class Settings
     {
         if (DnsProv == DnsChoice.Custom && DnsCustom.StartsWith("https://")) return DnsCustom;
         if (DnsProv == DnsChoice.System) return "local";
-        if (DnsProv == DnsChoice.Auto && AutoDns.Length > 0) return DnsChoice.ToIp(AutoDns);
+        if (DnsProv == DnsChoice.Auto && AutoDns.Length > 0)
+        {
+            var candidate = DnsChoice.ToIp(AutoDns);
+            // Не берём российский или открытый DNS из подписки как главный remote-dns.
+            if (!Net.DnsGuard.IsUnsafeForeignDnsUrl(candidate)) return candidate;
+        }
         var i = DnsProv >= 0 && DnsProv < DnsChoice.List.Count ? DnsProv : DnsChoice.Preferred;
         return DnsChoice.List[i].Url;
     }

@@ -82,7 +82,20 @@ public static class SingBoxConfig
 
     public static readonly string[] LocalDomains =
     {
-        ".local", ".lan", ".home.arpa", ".internal", ".localdomain"
+        ".local", ".lan", ".home.arpa", ".internal", ".localdomain", ".ts.net"
+    };
+
+    // Домены Gemini / AI Studio / авторизации Google — всегда передаём доменным именем (Fake-IP),
+    // чтобы AI-нода на стороне сервера видела имя, а не чужой IP из ближайшего GGC.
+    public static readonly string[] AiGoogle =
+    {
+        "gemini.google.com", "gemini.google", "bard.google.com",
+        "aistudio.google.com", "makersuite.google.com", "generativelanguage.googleapis.com",
+        "alkalimakersuite-pa.clients6.google.com", "robinfrontend-pa.googleapis.com",
+        "aisandbox-pa.googleapis.com", "notebooklm.google.com", "notebooklm.google",
+        "labs.google", "ai.google.dev", "deepmind.google",
+        "accounts.google.com", "oauth2.googleapis.com", "clients6.google.com",
+        "gemini.gstatic.com", "lh3.googleusercontent.com", "play.googleapis.com"
     };
 
     // GOOGLE ЧЕРЕЗ IPv6 ВЫХОДА (3.9.9, порт Android ConfigBuilder.GOOGLE).
@@ -153,7 +166,9 @@ public static class SingBoxConfig
         if (port > 0) o["server_port"] = port;
         if (type is "https" or "h3" && path.Length > 0 && path != "/dns-query") o["path"] = path;
         if (!string.IsNullOrEmpty(detour) && detour != "direct") o["detour"] = detour;
-        if (!Physical.IsIp(host)) o["domain_resolver"] = Sys;
+        // Защита от перехвата UDP/53 и подмены DoH по домену: для bootstrap используем boot-dns
+        // (если это не сам boot-dns).
+        if (!Physical.IsIp(host)) o["domain_resolver"] = tag == Boot ? Sys : Boot;
         return o;
     }
 
@@ -208,7 +223,7 @@ public static class SingBoxConfig
         {
             var x = new JsonObject
             {
-                ["type"] = "socks", ["tag"] = "proxy", ["server"] = "127.0.0.1", ["server_port"] = o.XrayPort
+                ["type"] = "socks", ["tag"] = "proxy", ["server"] = "127.0.0.1", ["server_port"] = o.XrayPort, ["inet4_bind_address"] = "127.0.0.1"
             };
             if (o.XrayUser.Length > 0) { x["username"] = o.XrayUser; x["password"] = o.XrayPass; }
             outbounds.Add(x);
@@ -322,6 +337,10 @@ public static class SingBoxConfig
         if (o.BlockQuic && useVpn && !n!.Quic())
             rules.Add(new JsonObject { ["network"] = "udp", ["port"] = 443, ["action"] = "reject" });
 
+        // Защита от обхода туннеля через сторонний DoT (853/TCP).
+        if (useVpn && !o.ProxyMode)
+            rules.Add(new JsonObject { ["network"] = "tcp", ["port"] = 853, ["outbound"] = finalTag });
+
         var route = new JsonObject
         {
             ["rules"] = rules,
@@ -339,7 +358,11 @@ public static class SingBoxConfig
         // remote-dns идёт через реальный выход (proxy), чтобы probe-in мог
         // разрешать имена проверки до открытия proxy-sel.
         var dnsDetour = useVpn ? "proxy" : "direct";
-        var mainDns = useVpn ? o.DohUrl : o.DirectDohUrl;
+        var rawMainDns = useVpn ? o.DohUrl : o.DirectDohUrl;
+        // Защита от тихого выбора российского DNS (77.88.8.8 / 77.88.8.1) или открытого UDP/53 для зарубежного трафика.
+        var mainDns = useVpn && Net.DnsGuard.IsUnsafeForeignDnsUrl(rawMainDns)
+            ? DnsChoice.List[DnsChoice.Preferred].Url
+            : rawMainDns;
         var dnsRules = new JsonArray();
         if (n != null && n.Addr.Length > 0 && !Physical.IsIp(n.Addr))
             dnsRules.Add(new JsonObject { ["domain"] = J.Arr(new[] { n.Addr }), ["server"] = Boot });
@@ -376,6 +399,16 @@ public static class SingBoxConfig
             });
             // Split-DNS (спец. п. 2.4): локальные/домашние домены всегда системному резолверу.
             dnsRules.Add(new JsonObject { ["domain_suffix"] = J.Arr(LocalDomains), ["server"] = Sys });
+            // AI-домены Google/Gemini всегда отдаём как Fake-IP, чтобы до ноды доезжало имя,
+            // а не IP из российского/ближайшего GGC.
+            dnsRules.Add(new JsonObject
+            {
+                ["domain_suffix"] = J.Arr(AiGoogle),
+                ["query_type"] = J.Arr(new[] { "A" }), ["server"] = "fakeip", ["rewrite_ttl"] = 1
+            });
+            // Быстрый пустой NOERROR на AAAA при ipv4_only — убирает 10-секундные таймауты DNS.
+            if (ds == "ipv4_only")
+                dnsRules.Add(new JsonObject { ["query_type"] = J.Arr(new[] { "AAAA" }), ["action"] = "predefined", ["rcode"] = "NOERROR" });
             if (o.FakeIp)
                 dnsRules.Add(new JsonObject { ["query_type"] = J.Arr(new[] { "A" }), ["server"] = "fakeip", ["rewrite_ttl"] = 1 });
             // Сервер fakeip + cache_file держим всегда при TUN, чтобы старые запомненные
@@ -387,8 +420,13 @@ public static class SingBoxConfig
             });
             servers.Add(new JsonObject { ["tag"] = Sys, ["type"] = "local" });
         }
-        else if (servers.OfType<JsonObject>().Any(s => s.S("domain_resolver") == Sys))
-            servers.Add(new JsonObject { ["tag"] = Sys, ["type"] = "local" });
+        else
+        {
+            if (ds == "ipv4_only")
+                dnsRules.Add(new JsonObject { ["query_type"] = J.Arr(new[] { "AAAA" }), ["action"] = "predefined", ["rcode"] = "NOERROR" });
+            if (servers.OfType<JsonObject>().Any(s => s.S("domain_resolver") == Sys))
+                servers.Add(new JsonObject { ["tag"] = Sys, ["type"] = "local" });
+        }
 
         var dns = new JsonObject
         {

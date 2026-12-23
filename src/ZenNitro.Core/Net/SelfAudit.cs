@@ -217,7 +217,29 @@ public static class SelfAudit
         var hasSplitDns = cfg?.O("dns")?.A("rules")?.OfType<JsonObject>()
             .Any(r => r.S("server") == SingBoxConfig.Sys) ?? false;
         if (cfg?.A("inbounds")?.OfType<JsonObject>().Any(i => i.S("type") == "tun") == true)
-            Line(hasSplitDns, "Split-DNS (.local/.lan/.home.arpa → системный резолвер) — " + (hasSplitDns ? "включён" : "нет"));
+            Line(hasSplitDns, "Split-DNS (.local/.lan/.home.arpa/.ts.net → системный резолвер) — " + (hasSplitDns ? "включён" : "нет"));
+
+        if (servers != null)
+        {
+            var rem = servers.FirstOrDefault(s => s.S("tag") == "remote-dns");
+            var remHost = rem?.S("server") ?? "";
+            var remType = rem?.S("type") ?? "";
+            Line(!DnsGuard.IsRuDnsUrl(remHost) && remType is not ("udp" or "local"),
+                $"remote-dns — {remType}://{remHost}" + (DnsGuard.IsRuDnsUrl(remHost) ? " (российский DNS для зарубежного трафика!)" : ""));
+        }
+
+        // 4. Защита от перехвата UDP/53 (NXDOMAIN-спуфинг НСДИ / MSK-IX *.ix.ru).
+        outL.Add(" 4. Проверка перехвата UDP/53 (NXDOMAIN / NSID):");
+        try
+        {
+            var probes = await DnsGuard.DetectUdpSpoofingAsync();
+            foreach (var pr in probes)
+                Line(!pr.UdpSpoofed, $"{pr.ResolverIp} ({pr.Domain}) — {pr.Verdict}");
+        }
+        catch (Exception ex)
+        {
+            Line(null, $"тест UDP/53 не выполнен: {ex.Message}");
+        }
 
         if (!snap.TunnelUp)
             outL.Add("  ⚪ туннель сейчас не поднят — порты проверены «как есть»");
